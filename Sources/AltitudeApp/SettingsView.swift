@@ -17,7 +17,6 @@ struct SettingsView: View {
 struct GeneralSettings: View {
     @EnvironmentObject var model: AppModel
     @State private var editing = false
-    @State private var confirmDeleteAll = false
     var body: some View {
         Form {
             Section("Altitude") {
@@ -53,16 +52,8 @@ struct GeneralSettings: View {
                     Button("Forget all", role: .destructive) { model.resetMemory() }
                 }
             } header: { Text("Remembered preferences") }
-            Section("Conversations") {
-                LabeledContent("\(model.conversations.count) saved on this Mac") {
-                    Button("Delete all…", role: .destructive) { confirmDeleteAll = true }.disabled(model.conversations.isEmpty)
-                }
-            }
         }
         .formStyle(.grouped)
-        .confirmationDialog("Delete all \(model.conversations.count) conversations?", isPresented: $confirmDeleteAll) {
-            Button("Delete all", role: .destructive) { model.deleteAllConversations() }
-        } message: { Text("Remembered preferences and settings are kept.") }
         .sheet(isPresented: $editing) { InstructionsEditor(text: $model.settings.customInstructions, done: { editing = false }) }
     }
 }
@@ -153,6 +144,18 @@ struct ModelsSettings: View {
 
 struct VoiceSettings: View {
     @EnvironmentObject var model: AppModel
+    @State private var downloading = false
+    @State private var downloadError = ""
+    @State private var voiceInstalled = Kokoro.installed
+
+    func download() {
+        downloading = true; downloadError = ""
+        Task {
+            do { try await Kokoro.download(); voiceInstalled = true; model.settings.ttsEnabled = true }
+            catch { downloadError = error.localizedDescription }
+            downloading = false
+        }
+    }
     var body: some View {
         Form {
             Section("Speech to text (local Whisper, English)") {
@@ -162,11 +165,19 @@ struct VoiceSettings: View {
                 }
                 Text("Each pause in your speech is transcribed and sent at once, so Altitude starts before you finish.").font(.caption).foregroundStyle(.secondary)
             }
-            Section("Spoken status (local Kokoro)") {
-                Toggle("Speak status updates while working", isOn: $model.settings.ttsEnabled)
-                Stepper("Voice: \(model.settings.ttsVoice)", value: $model.settings.ttsVoice, in: 0...10)
-                Slider(value: $model.settings.ttsSpeed, in: 0.8...1.6) { Text("Speed") }
-                Button("Preview") { model.speaker.say("Opening Safari and finding your flight.") }
+            Section("Spoken replies (local Kokoro)") {
+                Toggle("Speak replies aloud", isOn: $model.settings.ttsEnabled)
+                if voiceInstalled {
+                    Stepper("Voice: \(model.settings.ttsVoice)", value: $model.settings.ttsVoice, in: 0...10)
+                    Slider(value: $model.settings.ttsSpeed, in: 0.8...1.6) { Text("Speed") }
+                    Button("Preview") { model.speaker.say("I found three flights under four hundred dollars.") }
+                } else {
+                    HStack {
+                        Button(downloading ? "Downloading…" : "Download voice (150 MB)") { download() }.disabled(downloading)
+                        Text(downloadError).font(.caption).foregroundStyle(.red).lineLimit(2)
+                    }
+                    Text("Runs on this Mac. Nothing you hear is sent anywhere.").font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .formStyle(.grouped)

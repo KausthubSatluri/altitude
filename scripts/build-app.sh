@@ -6,7 +6,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-VERSION="${VERSION:-1.0.2}"
+VERSION="${VERSION:-1.0}"
 DIST="$ROOT/dist"; APP="$DIST/Altitude.app"
 
 # Universal only if every static lib carries both slices (scripts/bootstrap.sh builds them).
@@ -75,10 +75,9 @@ hdiutil create -quiet -volname Altitude -srcfolder "$STAGE" -ov -format UDZO "$D
 if [ "${INSTALL:-1}" = 1 ]; then
   mkdir -p "$HOME/Applications"
   rm -rf "$HOME/Applications/Altitude.app"; cp -R "$APP" "$HOME/Applications/"
-  # The installed copy gets a stable signature (Apple Development identity if you have one), so macOS keeps the
-  # Screen Recording / Accessibility grants across rebuilds; ad-hoc grants are tied to one exact binary.
-  # dist/ stays ad-hoc so the identity's name/email isn't embedded in files you share.
-  ID="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+  # The installed copy is signed like the releases ("Altitude Release"), so local builds and downloaded releases are
+  # the same app to macOS and Screen Recording / Accessibility grants survive every rebuild and update.
+  ID="${SIGN_IDENTITY:-$REL}"
   if [ -n "$ID" ]; then
     I="$HOME/Applications/Altitude.app"
     codesign --force --sign "$ID" "$I/Contents/Frameworks/"*.dylib

@@ -184,6 +184,28 @@ public final class Kokoro: @unchecked Sendable {
         sampleRate = Int(SherpaOnnxOfflineTtsSampleRate(t))
     }
 
+    public static var installed: Bool { FileManager.default.fileExists(atPath: defaultDir.appendingPathComponent("model.int8.onnx").path) }
+
+    /// Downloads and unpacks the Kokoro voice (sherpa-onnx release) into `defaultDir`.
+    public static func download(from url: URL = URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2")!) async throws {
+        let (tmp, response) = try await URLSession.shared.download(from: url)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ProviderError(message: "voice download failed (\((response as? HTTPURLResponse)?.statusCode ?? 0))") }
+        let parent = defaultDir.deletingLastPathComponent()
+        let staging = parent.appendingPathComponent("kokoro-download")
+        try? FileManager.default.removeItem(at: staging)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let tar = Process()
+        tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        tar.arguments = ["-xjf", tmp.path, "-C", staging.path, "--strip-components", "1"]
+        try tar.run(); tar.waitUntilExit()
+        guard tar.terminationStatus == 0, FileManager.default.fileExists(atPath: staging.appendingPathComponent("model.int8.onnx").path) else {
+            try? FileManager.default.removeItem(at: staging); throw ProviderError(message: "could not unpack the voice")
+        }
+        try? FileManager.default.removeItem(at: defaultDir)
+        try FileManager.default.moveItem(at: staging, to: defaultDir)
+    }
+
     public static var defaultDir: URL {
         if let d = ProcessInfo.processInfo.environment["ALTITUDE_TTS_DIR"] { return URL(fileURLWithPath: d) }
         return Paths.models.appendingPathComponent("kokoro")

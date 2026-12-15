@@ -19,9 +19,9 @@ struct AltitudeApp: App {
     var body: some Scene {
         Window("Altitude", id: "home") {
             HomeView().environmentObject(model)
-                .frame(minWidth: 760, minHeight: 520)
+                .frame(width: 520).fixedSize()
         }
-        .defaultSize(width: 980, height: 660)
+        .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appInfo) {
@@ -47,16 +47,14 @@ struct AltitudeApp: App {
     }
 }
 
-/// File › New Conversation (⌘N) and Window › Altitude (⌘0). Also hands `openWindow` to the model, which AppKit code can't reach.
+/// Window › Altitude (⌘0). Also hands `openWindow` to the model, which AppKit code can't reach.
 struct WindowCommands: Commands {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         let _ = model.openHome = { [openWindow] in openWindow(id: "home") }
-        CommandGroup(replacing: .newItem) {
-            Button("New Conversation") { model.newConversation(); model.showHome() }.keyboardShortcut("n", modifiers: .command)
-        }
+        CommandGroup(replacing: .newItem) {}
         CommandGroup(before: .windowList) {
             Button("Altitude") { model.showHome() }.keyboardShortcut("0", modifiers: .command)
             Divider()
@@ -80,7 +78,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if args.contains("--hide-others") { NSApp.hideOtherApplications(nil); self.hidOthers = true }
             if let i = args.firstIndex(of: "--run"), i + 1 < args.count {
                 OverlayController.shared.show()
-                AppModel.shared.newConversation()   // scripted tasks never land in the conversation you have open
                 AppModel.shared.send(args[i + 1])
             }
             if args.contains(where: { ["--run", "--overlay", "--demo"].contains($0) }) {   // scripted: overlay only, no main window
@@ -111,6 +108,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var hidOthers = false
+
+    /// System Settings quits apps after a Screen Recording change; Altitude comes straight back instead of staying closed.
+    /// Quits from you (menu, Dock, ⌘Q) or a logout are left alone.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let settingsApps = ["com.apple.systempreferences", "com.apple.Settings"] + [ProcessInfo.processInfo.environment["ALTITUDE_RELAUNCH_SENDER"]].compactMap { $0 }
+        if let e = NSAppleEventManager.shared().currentAppleEvent {
+            let pid = e.attributeDescriptor(forKeyword: keySenderPIDAttr)?.int32Value ?? 0
+            MainActor.assumeIsolated { AppModel.shared.log("terminate: \(String(e.eventID, radix: 16)) from \(pid) \(Self.processID(pid))") }
+        }
+        if let e = NSAppleEventManager.shared().currentAppleEvent, e.eventID == kAEQuitApplication,
+           let pid = e.attributeDescriptor(forKeyword: keySenderPIDAttr)?.int32Value, pid != getpid(),
+           settingsApps.contains(Self.processID(pid)) {
+            let id = Self.processID(pid)
+            MainActor.assumeIsolated { AppModel.shared.log("relaunch: quit by \(id)") }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", "sleep 1.5; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+            try? p.run()
+        }
+        return .terminateNow
+    }
+
+    /// Bundle id of a process, or its executable name for plain tools.
+    static func processID(_ pid: pid_t) -> String {
+        if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier { return id }
+        var buf = [CChar](repeating: 0, count: 256)
+        return proc_name(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         if hidOthers { NSApp.unhideAllApplications(nil) }

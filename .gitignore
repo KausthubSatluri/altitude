@@ -5,3 +5,4 @@ dist/
 .DS_Store
 .swiftpm/
 BRIEF.md
+docs/skydive-transcript.md

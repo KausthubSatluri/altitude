@@ -181,21 +181,21 @@ struct DrawIn: ViewModifier {
     }
 }
 
-/// Altitude's own pointer: a classic arrow with a sky-blue glow and a ripple on clicks.
+/// Altitude's own pointer: a black arrow with a white outline, a little larger than the system one; a ring on clicks.
 struct AgentCursor: View {
     var pressed: Bool
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Circle().stroke(Color(red: 0.3, green: 0.8, blue: 1), lineWidth: 2)
+            Circle().stroke(.white, lineWidth: 2).overlay(Circle().stroke(.black.opacity(0.5), lineWidth: 0.5))
                 .frame(width: 30, height: 30).offset(x: -15, y: -15)
-                .scaleEffect(pressed ? 1.4 : 0.6, anchor: .center).opacity(pressed ? 0.9 : 0)
+                .scaleEffect(pressed ? 1.3 : 0.6, anchor: .center).opacity(pressed ? 0.9 : 0)
                 .animation(.easeOut(duration: 0.25), value: pressed)
-            PointerShape().fill(Color(white: 0.05)).overlay(PointerShape().stroke(.white, lineWidth: 1.6))
-                .frame(width: 18, height: 26)
-                .shadow(color: Color(red: 0.25, green: 0.7, blue: 1).opacity(0.85), radius: 6)
+            PointerShape().fill(Color(white: 0.04)).overlay(PointerShape().stroke(.white, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round)))
+                .frame(width: 20, height: 29)
+                .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
                 .scaleEffect(pressed ? 0.88 : 1, anchor: .topLeading)
         }
-        .frame(width: 22, height: 28, alignment: .topLeading)
+        .frame(width: 24, height: 31, alignment: .topLeading)
         .allowsHitTesting(false)
     }
 }

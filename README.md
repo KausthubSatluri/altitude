@@ -1,6 +1,6 @@
 # Altitude
 
-Altitude is an open-source, local-first computer-use assistant for macOS. Press **⌃Space**, say or type what you
+Altitude is an open-source, local-first computer-use assistant for macOS. Press **⌥Space**, say or type what you
 want ("make the title bold", "where do I turn on dark mode?"), and Altitude sees your screen, moves its own cursor,
 clicks, types, and draws arrows and checklists over your apps. It is a native, double-clickable Mac app with its own
 window, icon and menus.
@@ -18,7 +18,7 @@ It works with any model:
 - **Local:** Ollama, LM Studio, llama.cpp or MLX.
 - **Hosted:** any OpenAI-compatible API, Anthropic, Google Gemini, OpenRouter or Groq.
 
-Speech recognition (Whisper) and the optional spoken status (Kokoro, off by default) run on your Mac.
+Speech recognition (Whisper) and the optional spoken replies (Kokoro) run on your Mac.
 
 Licensed under Apache-2.0. This is an independent project and is not affiliated with OpenAI.
 
@@ -67,39 +67,40 @@ On first launch, a setup sheet asks for:
 | Microphone | to talk to it | optional |
 
 **Allow** opens the right System Settings pane, with a small panel beside it holding an Altitude tile. Drag the tile
-into the list, or switch Altitude on if it is already listed. macOS only applies Screen Recording after a relaunch,
-so the panel offers **Reopen Altitude**.
+into the list, or switch Altitude on if it is already listed. macOS only applies Screen Recording after a relaunch:
+when System Settings quits Altitude for that, Altitude reopens by itself.
 
-**Switched on but Altitude still doesn't see it?** That happens after updating from 1.0.0 or 1.0.1: macOS keeps the
-switch for the old copy, and it no longer applies. Click **On but not detected? Reset and reopen** in that panel, or
-run this, quit and reopen Altitude, and allow it again:
+**Switched on but Altitude still doesn't see it?** macOS remembers the switch for one exact signature, so a copy
+signed differently (for example an old build) no longer matches. Click **On but not detected? Reset and reopen** in
+that panel, or run this, quit and reopen Altitude, and allow it again:
 
 ```sh
 tccutil reset All dev.altitude.Altitude
 ```
 
-From 1.0.2 on, releases share one signature, so updates keep your permissions.
+Releases and local builds share one signature, so updates keep your permissions.
 
 ### Voice
 
 Voice input works out of the box: the English Whisper model (base.en, 57 MB) ships inside the app and runs offline.
 When you open Altitude with the shortcut, it starts listening; **click the pill to type instead**. Turn that off in
-Settings › General › "Listen when Altitude opens". Optional extras, downloaded once:
+Settings › General › "Listen when Altitude opens".
+
+**Altitude can talk back.** In Settings › Voice, click **Download voice** (Kokoro, 150 MB, runs offline) and its
+replies are spoken aloud as well as shown on screen. It's off until you download it.
+
+For more accurate speech recognition (190 MB), download the small model and pick "small.en" in Settings › Voice:
 
 ```sh
 M=~/Library/Application\ Support/Altitude/models; mkdir -p "$M"
-# More accurate speech recognition (190 MB): pick "small.en" in Settings › Voice afterwards.
 curl -L -o "$M/ggml-small.en-q5_1.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin
-# Spoken status updates (Kokoro TTS, off by default; turn on in Settings › Voice)
-curl -L https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2 | tar -xj -C "$M"
-mv "$M/kokoro-int8-multi-lang-v1_1" "$M/kokoro"
 ```
 
 ## Use
 
 | Action | How |
 |---|---|
-| Open or close Altitude | **⌃Space** (change it in Settings), the Dock icon, or the button in the main window |
+| Open or close Altitude | **⌥Space** (change it in Settings), the Dock icon, or the button in the main window |
 | Talk | just start speaking: Altitude listens as soon as it opens |
 | Type a request | click the status pill (or the orb), or **⌘L** |
 | Switch between voice and typing | **⌘D** |
@@ -109,20 +110,24 @@ mv "$M/kokoro-int8-multi-lang-v1_1" "$M/kokoro"
 | Move the overlay | drag the orb to the left or right top corner |
 | Remove a drawing | hover over it and click its **×** |
 
-### Conversations
+The pill shows a short title for the current task ("Mow the lawn"-style); replies appear under it as dark capsules
+and stay a few seconds. Things to try beyond clicking and typing:
 
-Altitude works like a chat app. The sidebar lists your conversations; **⌘N** (or the pencil button) starts a new one,
-and right-click (or **…**) renames or deletes one. Each conversation shows your messages and, under each, every step
-Altitude took, its answer, how long it ran and the tokens it used. Type a follow-up at the bottom ("now open the second
-result"); it keeps working after you quit and reopen Altitude. Starting a task from Home, or with ⌘N first, begins a
-new conversation; the overlay continues the open one.
+- **Arrange windows:** "Safari on the left half, Notes on the right", "put Music in the bottom right quarter".
+- **Draw:** "draw a smiley face in this sketch app" (real mouse strokes, any shape).
+- **Games:** "hold W for two seconds" (keys can be held, not just tapped).
+- **Restyle its replies:** "write that in red", "make it way bigger".
+- **Guide without clicking:** "where do I turn on dark mode?" draws an arrow and a circle instead.
 
-Conversations are saved as small text files in `~/Library/Application Support/Altitude/conversations/`. Screenshots
-are never saved. The model gets the last few steps in full and older ones as a short summary.
+### Memory, not history
 
-**Remembered preferences** ("use Apple Mail for email") are listed in Settings › General, where you can forget one or
-all. Settings, shortcut, model and window size are saved automatically. The main window opens at launch, from the
-Dock icon, and with **⌘0**.
+There are no conversations or task history. A session lasts from opening Altitude to closing it: within it, follow-ups
+work ("now open the second result"); when you close it, the session is forgotten. Nothing about your screen is ever
+written to disk.
+
+What does carry over is **remembered preferences** ("use Apple Mail for email"). Altitude keeps them when you mention
+them, and Settings › General lists them, where you can forget one or all. Settings, shortcut and model are saved
+automatically. The main window opens at launch, from the Dock icon, and with **⌘0**.
 
 Settings (**⌘,**) cover custom instructions, mouse speed (Deliberate, Balanced, Fast), model speed (Default,
 Fastest), keep focus, memory and reset, shortcut, providers and API keys (stored in the Keychain), voice, and token
@@ -130,7 +135,7 @@ budget.
 
 ### Choose a model
 
-Settings › Models (also in the main window's sidebar):
+Settings › Models (**⌘,**, or the gear in the main window):
 
 | Provider | Setup |
 |---|---|
@@ -150,8 +155,8 @@ at most 60 idle seconds) to hide its start-up time.
   JSON object whose actions run while it streams. Prompt caching is used on Anthropic and the Claude Code CLI. The model
   checks its work at most once before reporting done.
 - **Memory and battery:** nothing heavy loads until used. Whisper unloads after 2 idle minutes and Kokoro after 3. Idle
-  CPU is 0%. The overlay is still when idle; its only animation, the progress arc while a task runs, is drawn by Core
-  Animation in the window server. Speech is spoken on a background queue, newest status wins, and it never blocks the UI.
+  CPU is 0%. The overlay is still when idle; its only animation, the orb breathing while a task runs, is drawn by Core
+  Animation in the window server. Speech is spoken on a background queue, newest reply wins, and it never blocks the UI.
 - **Laptops:** the overlay stays below the menu bar and the notch (safe-area aware), and windows fit a 1280×800 display.
   On Macs with 8 GB or less, the small Whisper model is swapped for base.
 
@@ -171,7 +176,7 @@ This needs Xcode 16 or later (SwiftPM from Command Line Tools alone is not enoug
 
 ```
 Sources/AltitudeCore   agent loop, providers (HTTP and Claude Code / Codex CLIs), screen capture, input, Whisper, Kokoro, logo, bench
-Sources/AltitudeApp    SwiftUI/AppKit app: home window, activity log, overlay, annotations, settings, permission helper, hotkey
+Sources/AltitudeApp    SwiftUI/AppKit app: home window, overlay, annotations, settings, permission helper, hotkey
 Sources/altitude-tests assert-based tests (and `bench`)
 docs/research.md       research and feature checklist      docs/REPORT.md  status and benchmarks
 ```

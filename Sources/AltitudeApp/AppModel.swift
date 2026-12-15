@@ -16,20 +16,14 @@ final class AppModel: ObservableObject {
     @Published var muted = false
     @Published var speakingLevel: Float = 0
     @Published var userSpeaking = false
-    @Published var reply: String?
+    @Published var replies: [String] = []    // the last few on-screen replies, newest last
+    @Published var replySize: Double = 15
     @Published var confirmQuestion: String?
     @Published var annotations: [Annotation] = []
     @Published var textColor: Color = .white
     @Published var labelBackground: Color = .clear
     @Published var cursor: CGPoint?
     @Published var cursorPress = false
-    let store = ConversationStore()
-    @Published var conversations: [Conversation] = []   // most recently updated first
-    @Published var currentID: UUID? { didSet { UserDefaults.standard.set(currentID?.uuidString, forKey: "currentConversation") } }
-    @Published var pane: Pane = Pane(rawValue: UserDefaults.standard.string(forKey: "pane") ?? "") ?? .home   // `-pane Conversation` opens there
-    var current: Conversation? { conversations.first { $0.id == currentID } }
-    private var currentIndex: Int? { conversations.firstIndex { $0.id == currentID } }
-    private var runTokenBase = 0
     @Published var sessionTokens = 0
     @Published var lastFirstToken: Double?
     @Published var overlayVisible = false
@@ -46,12 +40,12 @@ final class AppModel: ObservableObject {
 
     init() {
         if Self.lowMemory && settings.sttModel.contains("small") { settings.sttModel = "ggml-base.en-q5_1.bin" }
-        store.migrate(runsFile: Paths.support.appendingPathComponent("runs.json"), contextFile: Paths.support.appendingPathComponent("conversation.json"))
-        conversations = store.loadAll()
-        let saved = UserDefaults.standard.string(forKey: "currentConversation").flatMap(UUID.init(uuidString:))
-        currentID = conversations.contains { $0.id == saved } ? saved : nil
+        // Conversations were removed in 1.0: clear what older builds saved. Only remembered preferences persist.
+        for f in ["conversations", "runs.json", "conversation.json"] { try? FileManager.default.removeItem(at: Paths.support.appendingPathComponent(f)) }
+        UserDefaults.standard.removeObject(forKey: "currentConversation"); UserDefaults.standard.removeObject(forKey: "pane")
         rebuildAgent()
-        speaker.onError = { [weak self] msg in Task { @MainActor in self?.show(reply: "Spoken status is off: \(msg)") } }
+        speaker.onLatency = { [weak self] s in Task { @MainActor in self?.log(String(format: "spoke after %.2f s", s)) } }
+        speaker.onError = { [weak self] msg in Task { @MainActor in self?.show(reply: "Can't speak: \(msg)") } }
     }
 
     func applySettings() {
@@ -66,7 +60,6 @@ final class AppModel: ObservableObject {
         a.onEvent = { [weak self] e in Task { @MainActor in self?.handle(e) } }
         a.input.onCursor = { [weak self] p, g in Task { @MainActor in self?.moveCursor(p, g) } }
         agent = a
-        a.switchContext(to: currentID.map(store.contextFile))
         applySettings()
     }
 
@@ -87,23 +80,26 @@ final class AppModel: ObservableObject {
     func handle(_ e: AgentEvent) {
         log("\(e)")
         switch e {
-        case .status(let s): withAnimation(Motion.quick) { status = s }; record(s, action: false)
-        case .say(let s): show(reply: s); updateRun { $0.reply = s }
+        case .status(let s): withAnimation(Motion.quick) { status = s }
+        case .say(let s): show(reply: s)
         case .working(let w):
-            withAnimation(Motion.quick) { working = w }
-            if !w { scheduleTTSUnload(); finishRun() }
-        case .action(let a): record(a, action: true)
+            withAnimation(Motion.quick) { working = w; if !w && status != "Stopped" { status = voiceMode ? "Listening" : "Ready" } }
+            if !w { scheduleTTSUnload() }
+        case .action: break
         case .annotate(let a): withAnimation(Motion.enter) { annotations.append(a) }
         case .check(let i):
             if let idx = annotations.lastIndex(where: { $0.kind == .checklist }) { _ = withAnimation(Motion.quick) { annotations[idx].checked.insert(i) } }
         case .clearAnnotations: withAnimation(.easeOut(duration: 0.2)) { annotations.removeAll() }
-        case .style(let t, let b):
-            if let t, let c = Color(hex: t) { textColor = c }
-            if let b, let c = Color(hex: b) { labelBackground = c }
+        case .style(let t, let b, let size):
+            withAnimation(Motion.quick) {
+                if let t, let c = Color(hex: t) { textColor = c }
+                if let b, let c = Color(hex: b) { labelBackground = c }
+                if let size { replySize = min(96, max(11, size)) }
+            }
         case .confirm(let q): withAnimation(Motion.quick) { confirmQuestion = q }
-        case .done(let s): updateRun { if $0.outcome == .running { $0.outcome = .done }; if !s.isEmpty && $0.reply == nil { $0.reply = s } }
-        case .error(let s): show(reply: s); updateRun { $0.outcome = .failed; $0.reply = s }; withAnimation(Motion.quick) { status = "Something went wrong" }
-        case .usage(let u, let total): sessionTokens = total; lastFirstToken = u.firstTokenSeconds; updateRun { $0.tokens = total - runTokenBase }
+        case .done: break
+        case .error(let s): show(reply: s); withAnimation(Motion.quick) { status = "Something went wrong" }
+        case .usage(let u, let total): sessionTokens = total; lastFirstToken = u.firstTokenSeconds
         case .remember(let r): if !settings.memory.contains(r) { settings.memory.append(r) }
         }
     }
@@ -116,13 +112,20 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func show(reply text: String) {
+    func show(reply text: String?) {
+        guard let text else {   // re-arm the fade timer without adding a line
+            replyHide.map { DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: $0) }; return
+        }
         log("reply(\(text))")
-        withAnimation(Motion.menu) { reply = text }
+        withAnimation(Motion.menu) { replies = Array((replies + [text]).suffix(3)) }
         replyHide?.cancel()
-        let w = DispatchWorkItem { [weak self] in withAnimation(Motion.menu) { self?.reply = nil } }
+        // Lingers while Altitude works; fades a few seconds after the last reply once it's idle.
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.working { self.show(reply: nil) } else { withAnimation(Motion.menu) { self.replies = [] } }
+        }
         replyHide = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(4, Double(text.count) / 15), execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(5, Double(text.count) / 12), execute: w)
     }
 
     // MARK: Commands
@@ -131,27 +134,12 @@ final class AppModel: ObservableObject {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         if confirmQuestion != nil { confirmQuestion = nil }
-        if currentIndex == nil {   // first message of a new conversation
-            let c = Conversation(title: String(t.prefix(60)))
-            withAnimation(Motion.enter) { conversations.insert(c, at: 0) }
-            currentID = c.id
-            agent.switchContext(to: store.contextFile(c.id))
-        }
-        let i = currentIndex!
-        if conversations[i].runs.last?.outcome == .running { record("You: " + t, action: false) }   // steering the current task
-        else {
-            runTokenBase = sessionTokens
-            withAnimation(Motion.enter) { conversations[i].runs.append(Run(instruction: t)) }
-            store.save(conversations[i])
-        }
         unloadTTS?.cancel()
         agent.send(t)
     }
 
     func stop() {
-        updateRun { if $0.outcome == .running { $0.outcome = .stopped } }
         agent.stop()
-        finishRun()   // now, not on the agent's late working(false): the conversation may switch right after
         confirmQuestion = nil
         withAnimation(Motion.quick) { status = "Stopped"; working = false }
     }
@@ -161,70 +149,8 @@ final class AppModel: ObservableObject {
         agent.resolveConfirm(ok)
     }
 
-    // MARK: Conversations
-
     var openHome: (() -> Void)?
     func showHome() { openHome?(); NSApp.activate() }
-
-    /// Clears the slate: the next message starts a new conversation.
-    func newConversation() {
-        if working { stop() }
-        currentID = nil
-        agent.switchContext(to: nil)
-        pane = .home
-    }
-
-    func open(_ id: UUID) {
-        if id != currentID {
-            if working { stop() }
-            currentID = id
-            agent.switchContext(to: store.contextFile(id))
-        }
-        pane = .chat
-    }
-
-    func rename(_ id: UUID, to title: String) {
-        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, let i = conversations.firstIndex(where: { $0.id == id }) else { return }
-        conversations[i].title = t
-        store.save(conversations[i])
-    }
-
-    func delete(_ id: UUID) {
-        if id == currentID { newConversation() }
-        withAnimation(Motion.menu) { conversations.removeAll { $0.id == id } }
-        store.delete(id)
-    }
-
-    func deleteAllConversations() {
-        newConversation()
-        for c in conversations { store.delete(c.id) }
-        conversations = []
-    }
-
-    private func updateRun(_ change: (inout Run) -> Void) {
-        guard let i = currentIndex, let j = conversations[i].runs.indices.last, conversations[i].runs[j].finished == nil else { return }
-        change(&conversations[i].runs[j])
-    }
-
-    private func record(_ text: String, action: Bool) {
-        let skip: Set<String> = ["Ready", "Listening · click to type", "Stopped", "Something went wrong"]
-        guard !skip.contains(text) else { return }
-        updateRun { r in
-            if r.steps.last?.text != text { r.steps.append(.init(text: text, at: Date(), isAction: action)) }
-        }
-    }
-
-    private func finishRun() {
-        guard let i = currentIndex, conversations[i].runs.last?.finished == nil else { return }
-        updateRun { r in
-            r.finished = Date()
-            if r.outcome == .running { r.outcome = .done }
-        }
-        conversations[i].updated = Date()
-        store.save(conversations[i])
-        if i > 0 { withAnimation(Motion.menu) { conversations.insert(conversations.remove(at: i), at: 0) } }
-    }
 
     func clearDrawings() { withAnimation(.easeOut(duration: 0.2)) { annotations.removeAll() } }
     func remove(_ a: Annotation) { withAnimation(.easeOut(duration: 0.2)) { annotations.removeAll { $0.id == a.id } } }
@@ -252,7 +178,7 @@ final class AppModel: ObservableObject {
                     try l.start()
                     self.listener = l
                     self.log("voice: listening with \(Whisper.modelURL(self.settings.sttModel).path)")
-                    withAnimation(Motion.quick) { self.voiceMode = true; self.muted = false; if !self.working { self.status = "Listening · click to type" } }
+                    withAnimation(Motion.quick) { self.voiceMode = true; self.muted = false; if !self.working { self.status = "Listening" } }
                 } catch { self.show(reply: "Voice unavailable: \(error.localizedDescription)") }
             }
         }
@@ -280,19 +206,22 @@ final class AppModel: ObservableObject {
     /// Called when the overlay closes: stop listening so the mic and CPU go idle.
     func overlayClosed() {
         if voiceMode { stopListening() }
+        agent.endSession()   // a new session starts fresh; only remembered preferences carry over
+        withAnimation(Motion.quick) { working = false; status = "Ready"; replies = []; replySize = 15; textColor = .white; labelBackground = .clear }
         overlayVisible = false
     }
 
     /// `--demo`: plays a scripted session through the real event path (screenshots, UI tests; no model or permissions needed).
     func demo() {
         let steps: [(Double, AgentEvent)] = [
-            (0.3, .working(true)), (0.3, .status("Opening Keynote")),
-            (1.2, .status("Adding the title slide")),
+            (0.3, .working(true)), (0.3, .status("Working")),
+            (1.0, .status("Make a title slide")),
+            (1.2, .say("Opening Keynote for your title slide.")),
             (1.6, .annotate(Annotation(id: 9001, kind: .label, points: [CGPoint(x: 520, y: 330)], text: "Title goes here"))),
             (1.9, .annotate(Annotation(id: 9002, kind: .arrow, points: [CGPoint(x: 700, y: 380), CGPoint(x: 860, y: 520)]))),
             (2.2, .annotate(Annotation(id: 9003, kind: .circle, points: [CGPoint(x: 920, y: 560)], radius: 60))),
             (2.5, .annotate(Annotation(id: 9004, kind: .checklist, points: [CGPoint(x: 1240, y: 300)], items: ["Open Keynote", "Add title slide", "Export as PDF"]))),
-            (2.8, .check(0)), (3.4, .check(1)), (3.6, .status("Exporting as PDF")),
+            (2.8, .check(0)), (3.4, .check(1)), (3.6, .say("Title added. Exporting the PDF next.")),
         ]
         for (t, e) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.handle(e) } }
         for (t, p) in [(2.9, CGPoint(x: 980, y: 600)), (3.1, CGPoint(x: 1010, y: 640))] {

@@ -131,6 +131,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
 
 // MARK: - Views
 
+/// Orb over a one-line pill; replies stack below as dark capsules. Follows the system's light or dark appearance.
 struct OverlayView: View {
     let controller: OverlayController
     @EnvironmentObject var model: AppModel
@@ -141,18 +142,17 @@ struct OverlayView: View {
     @State private var typing = false
 
     var body: some View {
-        VStack(spacing: 8) {
-            VStack(spacing: -4) {
+        VStack(spacing: 10) {
+            VStack(spacing: -9) {   // the orb overlaps the pill's top edge
                 orb.zIndex(1)
                 pill
             }
             if let q = model.confirmQuestion { ConfirmCard(question: q).transition(.opacity.combined(with: .offset(y: -6))) }
-            if let r = model.reply { ReplyBubble(text: r).transition(.opacity.combined(with: .offset(y: -6))) }
+            if !model.replies.isEmpty { Replies().transition(.opacity.combined(with: .offset(y: -6))) }
         }
-        .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 24)
+        .padding(.horizontal, 24).padding(.top, 2).padding(.bottom, 24)
         .fixedSize()
-        .environment(\.colorScheme, .dark)
-        .animation(Motion.menu, value: model.reply)
+        .animation(Motion.menu, value: model.replies)
         .animation(Motion.menu, value: model.confirmQuestion)
         .onHover { h in withAnimation(Motion.quick) { hovering = h } }
         .onAppear { controller.focusField = { withAnimation(Motion.menu) { typing = true } } }
@@ -161,8 +161,7 @@ struct OverlayView: View {
 
     var orb: some View {
         ZStack(alignment: .topLeading) {
-            Orb(working: model.working, listening: model.voiceMode && !model.muted, level: model.speakingLevel, visible: model.overlayVisible)
-                .frame(width: 38, height: 38)
+            Orb(active: model.working || model.userSpeaking || typing, working: model.working && model.overlayVisible, level: model.speakingLevel)
                 .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
                     .onChanged { _ in controller.drag(to: NSEvent.mouseLocation, began: &dragStart) }
                     .onEnded { _ in dragStart = nil; controller.endDrag() })
@@ -171,30 +170,26 @@ struct OverlayView: View {
                 .accessibilityHint("Drag to a top corner. Click to type.")
             if hovering {
                 Button { controller.hide() } label: {
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Palette.secondary)
-                        .frame(width: 16, height: 16).background(Circle().fill(Palette.raised))
+                    Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(Palette.secondary)
+                        .frame(width: 15, height: 15).background(Circle().fill(.regularMaterial))
                         .overlay(Circle().strokeBorder(Palette.hairline))
                 }
-                .buttonStyle(.plain).offset(x: -8, y: -4).transition(.opacity)
+                .buttonStyle(.plain).offset(x: -6, y: -2).transition(.opacity)
                 .accessibilityLabel("Minimize Altitude")
             }
         }
     }
 
     var pill: some View {
-        HStack(spacing: 8) {
-            if model.voiceMode {
-                Button { model.stopListening() } label: { Waveform(level: model.speakingLevel, active: !model.muted) }
-                    .buttonStyle(.plain).accessibilityLabel("Stop listening")
-            }
+        HStack(spacing: 6) {
             Group {
                 if typing {
-                    TextField("", text: $draft, prompt: Text("What should Altitude do").foregroundStyle(Palette.muted))
+                    TextField("", text: $draft, prompt: Text("What should Altitude do?").foregroundStyle(Palette.muted))
                         .textFieldStyle(.plain)
                         .focused($fieldFocused)
                         .onSubmit { model.send(draft); draft = "" }
                         .onExitCommand { draft = ""; fieldFocused = false }
-                        .frame(width: 280)
+                        .frame(width: 240)
                         .onAppear { fieldFocused = true }
                         .accessibilityLabel("Instruction")
                 } else {
@@ -202,44 +197,41 @@ struct OverlayView: View {
                         .contentTransition(.interpolate)
                         .lineLimit(1)
                         .foregroundStyle(Palette.text)
+                        .opacity(model.muted ? 0.5 : 1)
                 }
             }
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 12, weight: .medium))
 
-            if typing || model.voiceMode {
-                Button { model.voiceMode ? model.toggleMute() : model.startListening() } label: {
-                    Image(systemName: model.voiceMode ? (model.muted ? "mic.slash.fill" : "mic.fill") : "mic")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(model.muted ? Palette.negative : Palette.secondary)
-                        .frame(width: 18, height: 18)
+            if typing && !model.voiceMode {
+                Button { model.startListening() } label: {
+                    Image(systemName: "mic").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.secondary).frame(width: 16, height: 16)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(model.voiceMode ? (model.muted ? "Unmute" : "Mute") : "Start voice")
+                .buttonStyle(.plain).accessibilityLabel("Start voice")
             }
-            if model.working {
-                StopButton { model.stop() }.transition(.opacity)
-            }
+            if model.working { StopButton { model.stop() }.transition(.opacity) }
         }
-        .padding(.leading, 12).padding(.trailing, model.working ? 4 : 12).padding(.vertical, 4)
-        .frame(minHeight: 28)
-        .instrumentSurface(Capsule())
+        .padding(.leading, 12).padding(.trailing, model.working ? 4 : 12)
+        .frame(height: 24)
+        .background(Capsule().fill(.regularMaterial))
+        .overlay(Capsule().strokeBorder(Palette.hairline))
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         .animation(Motion.menu, value: model.working)
-        .animation(Motion.menu, value: model.voiceMode)
         .animation(Motion.quick, value: model.status)
         .onTapGesture { controller.focusTyping() }
     }
 }
 
+/// Filled circle with a small rounded square: ink in light mode, off-white in dark.
 struct StopButton: View {
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle().fill(hover ? Palette.text : Palette.secondary)
-                RoundedRectangle(cornerRadius: 2).fill(Palette.onPrimary).frame(width: 6, height: 6)
+                Circle().fill(Palette.primaryFill.opacity(hover ? 0.85 : 1))
+                RoundedRectangle(cornerRadius: 1.5).fill(Palette.onPrimary).frame(width: 6, height: 6)
             }
-            .frame(width: 20, height: 20)
+            .frame(width: 16, height: 16)
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(Motion.quick) { hover = h } }
@@ -247,86 +239,50 @@ struct StopButton: View {
     }
 }
 
-/// The orb: the Altitude mark in a circle. A level ring while listening, a progress arc while working, still otherwise.
+/// The orb: the Altitude mark in a circle. Dimmed while idle, full when you speak or it works;
+/// it swells with your voice and breathes while a task runs.
 struct Orb: View {
+    var active: Bool
     var working: Bool
-    var listening: Bool
     var level: Float
-    var visible = true
-    static let image = AltitudeLogo.image(size: 38, shape: .circle, scale: 3)
+    static let image = AltitudeLogo.image(size: 36, shape: .circle, scale: 3)
 
     var body: some View {
-        ZStack {
-            if listening {
-                Circle().strokeBorder(Palette.accent.opacity(0.7), lineWidth: 2)
-                    .frame(width: 42, height: 42)
-                    .scaleEffect(1 + CGFloat(level) * 0.3)
-                    .animation(Motion.quick, value: level)
-            }
-            if working && visible {
-                // Core Animation spins it in the window server: no per-frame work in our process (battery).
-                SpinningRing().frame(width: 42, height: 42).allowsHitTesting(false).transition(.opacity)
-            }
-            Image(nsImage: Self.image)
-                .resizable()
-                .frame(width: 34, height: 34)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.16)))
-                .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
-        }
-        .frame(width: 38, height: 38)
-        .contentShape(Circle())
-        .accessibilityLabel(working ? "Altitude is working" : "Altitude")
+        BreathingImage(image: Self.image, breathing: working)
+            .frame(width: 36, height: 36)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.18)))
+            .opacity(active ? 1 : 0.62)
+            .scaleEffect(1 + CGFloat(level) * 0.18)
+            .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
+            .animation(Motion.quick, value: level)
+            .animation(Motion.menu, value: active)
+            .frame(width: 40, height: 40)
+            .contentShape(Circle())
+            .accessibilityLabel(working ? "Altitude is working" : "Altitude")
     }
 }
 
-/// Layer-backed view that keeps its sublayers (and a mask) sized to its bounds.
-final class LayerHost: NSView {
-    override func layout() {
-        super.layout()
-        for l in layer?.sublayers ?? [] {
-            l.bounds = bounds; l.position = CGPoint(x: bounds.midX, y: bounds.midY)
-            if let ring = l.mask as? CAShapeLayer { ring.frame = bounds; ring.path = CGPath(ellipseIn: bounds.insetBy(dx: 1, dy: 1), transform: nil) }
-        }
-    }
-}
-
-/// A sky-blue arc fading along its length, rotating while a task runs.
-struct SpinningRing: NSViewRepresentable {
+/// A layer-backed image whose breathing runs in the window server (no per-frame work in our process).
+struct BreathingImage: NSViewRepresentable {
+    let image: NSImage
+    let breathing: Bool
     func makeNSView(context: Context) -> NSView {
-        let v = LayerHost(); v.wantsLayer = true
-        let g = CAGradientLayer()
-        g.type = .conic
-        let sky = NSColor(srgbRed: 0.353, green: 0.663, blue: 1, alpha: 1)
-        g.colors = [sky.withAlphaComponent(0), sky.withAlphaComponent(0), sky].map(\.cgColor)
-        g.locations = [0, 0.35, 1]
-        g.startPoint = CGPoint(x: 0.5, y: 0.5); g.endPoint = CGPoint(x: 0.5, y: 0)
-        let ring = CAShapeLayer()
-        ring.fillColor = nil; ring.strokeColor = NSColor.black.cgColor; ring.lineWidth = 2
-        g.mask = ring
-        v.layer?.addSublayer(g)
-        let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.fromValue = 0; a.toValue = -2 * Double.pi; a.duration = 1.2; a.repeatCount = .infinity
-        g.add(a, forKey: "spin")
+        let v = NSView(); v.wantsLayer = true
+        v.layer?.contents = image
+        v.layer?.contentsGravity = .resizeAspectFill
         return v
     }
-    func updateNSView(_ v: NSView, context: Context) {}
-}
-
-struct Waveform: View {
-    var level: Float
-    var active: Bool
-    private let weights: [CGFloat] = [0.45, 0.8, 1.0, 0.7, 0.4]
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<5, id: \.self) { i in
-                Capsule()
-                    .fill(active ? Palette.accent : Palette.muted)
-                    .frame(width: 2.5, height: 4 + CGFloat(active ? level : 0) * 14 * weights[i])
-            }
-        }
-        .frame(width: 22, height: 20)
-        .animation(Motion.quick, value: level)
+    func updateNSView(_ v: NSView, context: Context) {
+        guard let l = v.layer else { return }
+        // Scale around the centre: AppKit layers anchor at the origin by default.
+        l.anchorPoint = CGPoint(x: 0.5, y: 0.5); l.position = CGPoint(x: v.bounds.midX, y: v.bounds.midY)
+        if breathing, l.animation(forKey: "breathe") == nil {
+            let a = CABasicAnimation(keyPath: "transform.scale")
+            a.fromValue = 0.94; a.toValue = 1.0; a.duration = 0.9; a.autoreverses = true; a.repeatCount = .infinity
+            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            l.add(a, forKey: "breathe")
+        } else if !breathing { l.removeAnimation(forKey: "breathe") }
     }
 }
 
@@ -345,32 +301,36 @@ struct ConfirmCard: View {
         }
         .padding(16)
         .frame(width: 320)
-        .instrumentSurface(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hairline))
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
     }
 }
 
-struct ReplyBubble: View {
-    let text: String
+/// Replies on screen: dark capsules, newest last; a small dot trails the newest while Altitude is still working.
+/// Color, background and size follow the `style` action ("write that in red", "make it way bigger").
+struct Replies: View {
+    @EnvironmentObject var model: AppModel
     var body: some View {
-        Text(text)
-            .font(.system(size: 13))
-            .foregroundStyle(Palette.text)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(maxWidth: 380, alignment: .leading)
-            .instrumentSurface(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .textSelection(.enabled)
-    }
-}
-
-extension View {
-    /// Overlay surface: dark glass over any wallpaper, one hairline, a soft neutral shadow.
-    func instrumentSurface<S: InsettableShape>(_ shape: S) -> some View {
-        self.background(shape.fill(.ultraThinMaterial))
-            .background(shape.fill(Palette.page.opacity(0.7)))
-            .overlay(shape.strokeBorder(.white.opacity(0.1)))
-            .clipShape(shape)
-            .shadow(color: .black.opacity(0.28), radius: 16, y: 6)
+        VStack(spacing: 6) {
+            ForEach(Array(model.replies.enumerated()), id: \.offset) { i, r in
+                let last = i == model.replies.count - 1
+                HStack(spacing: 6) {
+                    Text(r)
+                        .font(.system(size: model.replySize))
+                        .foregroundStyle(model.textColor.opacity(last ? 1 : 0.62))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 0.9 * model.replySize).padding(.vertical, 0.5 * model.replySize)
+                        .background(RoundedRectangle(cornerRadius: 1.2 * model.replySize, style: .continuous)
+                            .fill(model.labelBackground == .clear ? Color.black.opacity(0.88) : model.labelBackground))
+                        .frame(maxWidth: max(380, 26 * model.replySize))
+                        .textSelection(.enabled)
+                    if last && model.working { Circle().fill(Color.black.opacity(0.88)).overlay(Circle().strokeBorder(.white.opacity(0.5))).frame(width: 9, height: 9) }
+                }
+            }
+        }
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+        .animation(Motion.menu, value: model.replySize)
     }
 }

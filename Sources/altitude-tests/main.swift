@@ -33,6 +33,9 @@ do {
     check(parsed?["done"] as? Bool == false, "lenient parse with fences and prose")
     var none = StreamingActionParser()
     check(none.feed(#"{"say":"hi","done":true}"#).isEmpty, "no actions key -> no actions")
+    check(none.say == "hi", "say is available as soon as its string closes")
+    var half = StreamingActionParser(); _ = half.feed(#"{"say":"Yes, I can he"#)
+    check(half.say == nil, "a half-written say is not shown")
 }
 
 // Context window: old turns fold into a bounded summary; the newest screenshot is the only image.
@@ -121,46 +124,6 @@ do {
     check(c == "{\"done\":true}" && u2.input == 900 && u2.cached == 800 && f2 == nil, "codex exec --json message + usage")
     _ = CLIModel.codexEvent(["type": "turn.failed", "error": ["message": "auth required"]], &u2, &t2, &f2)
     check(f2 == "auth required", "codex failure surfaces")
-}
-
-// Conversation survives a relaunch: save, restore into a fresh window, and an empty window removes the file.
-do {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("altitude-ctx-test.json")
-    var a = ContextWindow(keepTurns: 4, budgetTokens: 100_000)
-    a.append(user: "search Still for pancakes", reply: "{\"done\":true}", note: "searched pancakes")
-    a.summary = "opened Still"
-    a.save(to: url)
-    var b = ContextWindow(keepTurns: 4, budgetTokens: 100_000); b.restore(from: url)
-    check(b.turns.count == 1 && b.turns[0].user == "search Still for pancakes" && b.summary == "opened Still", "conversation restores after relaunch")
-    var c = ContextWindow(keepTurns: 0, budgetTokens: 100_000); c.restore(from: url)
-    check(c.turns.isEmpty && c.summary.contains("searched pancakes"), "restored conversation obeys smaller settings")
-    b.reset(); b.save(to: url)
-    check(!FileManager.default.fileExists(atPath: url.path), "reset deletes the saved conversation")
-}
-
-// Conversations: save/load order, crash recovery, delete, and import of the old single history.
-do {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("altitude-conv-test-\(UUID().uuidString)")
-    let store = ConversationStore(dir: dir)
-    var a = Conversation(title: "older"); a.updated = Date(timeIntervalSinceNow: -60)
-    var b = Conversation(title: "newer"); b.runs = [Run(instruction: "left running")]   // never finished
-    store.save(a); store.save(b)
-    let all = store.loadAll()
-    check(all.map(\.title) == ["newer", "older"], "conversations load newest first")
-    check(all[0].runs[0].outcome == .stopped && all[0].runs[0].finished != nil, "a run left running is marked stopped")
-    store.delete(a.id)
-    check(store.loadAll().count == 1, "delete removes a conversation")
-
-    var r1 = Run(instruction: "first"); r1.finished = Date(timeIntervalSinceNow: -30)
-    var r2 = Run(instruction: "second"); r2.finished = Date()
-    let runsFile = dir.appendingPathComponent("runs.json"), ctx = dir.appendingPathComponent("conversation.json")
-    try? JSONEncoder().encode([r2, r1]).write(to: runsFile)   // old format: newest first
-    try? Data("{}".utf8).write(to: ctx)
-    store.migrate(runsFile: runsFile, contextFile: ctx)
-    let imported = store.loadAll().first { $0.title == "Earlier tasks" }
-    check(imported?.runs.map(\.instruction) == ["first", "second"] && FileManager.default.fileExists(atPath: store.contextFile(imported!.id).path)
-          && !FileManager.default.fileExists(atPath: runsFile.path), "old history imports as one conversation")
-    try? FileManager.default.removeItem(at: dir)
 }
 
 // "Screen unchanged" must notice small changes, e.g. two new digits on a calculator.

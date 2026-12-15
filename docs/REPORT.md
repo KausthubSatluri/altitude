@@ -25,7 +25,7 @@ clicks and keystrokes on this Mac, driven by the Claude Code CLI as the model.
 
 | ID | Feature | Status | Notes |
 |---|---|---|---|
-| F1 | Open from the main window button, Dock icon, global shortcut ⌃Space | Verified | Carbon `RegisterEventHotKey`, which needs no Accessibility. Dock click opens a session |
+| F1 | Open from the main window button, Dock icon, global shortcut ⌥Space | Verified | Carbon `RegisterEventHotKey`, which needs no Accessibility. Dock click opens a session |
 | F2 | Overlay at top center; drag to the top corners | Verified (position) / Built (drag) | Snaps to left, center or right and is remembered. Stays below the menu bar and the notch via `safeAreaInsets` |
 | F3 | Shortcut again or hover X minimizes | Built | X appears on hover over the orb |
 | F4 | Dock menu: Send Feedback, Quit | Built | Plus "Open Altitude" |
@@ -39,7 +39,7 @@ clicks and keystrokes on this Mac, driven by the Claude Code CLI as the model.
 | F12 | Own visible, animated cursor | Verified | Eased glide plus a click ripple, drawn in the annotation layer |
 | F13 | Guide mode: point, circle, explain without clicking | Built | `label`, `arrow`, `circle`, `point` actions |
 | F14 | Text, arrows, circles, checklists that tick off; clear; hover X | Verified (`--demo`) | Click-through layer that takes the mouse only over a drawing |
-| F15 | On-screen text and color/background changes | Built | `style` action, names or hex values |
+| F15 | On-screen text and color/background changes | Verified | `style` action (color, background, size). See S3 |
 | F16 | Pause for review before sensitive actions | Built | `confirm` action. Continue (⏎) or Cancel. Also spoken |
 | F17 | User input wins; resumes after you stop | Built | Mouse-takeover detection waits for 1 s of stillness |
 | F18 | Stop button | Verified (`--demo` UI) | Cancels the step and speech |
@@ -52,14 +52,16 @@ clicks and keystrokes on this Mac, driven by the Claude Code CLI as the model.
 | F25 | Memory plus reset | Built | `remember` action, stored in config |
 | F26 | Change the shortcut | Verified (UI) | Recorder rejects combinations another app owns |
 | F27 | Usage notice and pause prompt (Continue / Return) | Built | Every `maxSteps` (40) steps, with the token count. Each task's tokens and time are shown in Activity |
-| F30 | Activity log | Verified | Each task with its steps on a timeline, outcome, duration and tokens, inside its conversation |
-| F32 | Conversations: list, new (⌘N), open, rename, delete, follow-ups after a relaunch | Verified | "What is 12 times 12?", quit, reopen, "what number did you just give me?" → "144". The old single history was imported as "Earlier tasks". One text file per conversation; screenshots never saved |
+| F30 | Activity log | Removed in 1.0 | Went with conversations (step 4 of the redo). Replies show on screen instead |
+| F32 | Conversations | Removed in 1.0 | No sidebar, ⌘N, list or files. Context lasts one session (overlay open to close) in memory. Files left by older builds are deleted at launch (verified: `conversations/`, `runs.json`, `conversation.json` gone) |
 | F33 | Remembered preferences listed and editable | Built | The model's `remember` now reaches the app's settings (before, a later settings save could drop it) |
 | F35 | Listens as soon as the overlay opens; clicking it switches to typing | Built | Mic access was verified (log: "permission true", model loaded); this Mac mini has no microphone, so speech itself wasn't spoken in. With no mic it says "no microphone found" instead of hanging |
 | F36 | Speech model bundled in the app | Verified | With no downloaded models, the app loaded `Altitude.app/Contents/Resources/ggml-base.en-q5_1.bin`. Before, a new Mac got "Voice unavailable" |
 | F34 | Main window opens at launch, from the Dock and with ⌘0 | Verified (launch) / Built (Dock, ⌘0) | Before, once closed, the window stayed closed, even across relaunches |
 | F31 | Permission helper | Verified | Opens the System Settings pane with a draggable Altitude tile beside it and offers a relaunch for Screen Recording |
-| F28 | Live status text in the pill | Verified | Status is extracted from the stream before the reply finishes. Spoken status is opt-in (off by default) |
+| F28 | Live status text in the pill | Verified | Now a 2–4 word task title (S1), read from the stream before the reply finishes. Statuses aren't spoken; replies are (S7) |
+| F37 | Reopens itself when System Settings quits it (Screen Recording change) | Verified | Installed app quit by another process via the quit Apple event came back as a new process; a plain quit (menu, Dock) stays closed. Matched on the sender's bundle id (`com.apple.systempreferences`) |
+| F38 | Default shortcut ⌥Space | Verified | This Mac's config still had ⌃Space; the main window now shows ⌥Space |
 | F29 | No screen images or audio stored; listens only while active | Done | Frames and audio stay in memory. The mic stops when the overlay closes |
 
 ### Models (BRIEF item 3)
@@ -92,6 +94,25 @@ plus app launch timing.
 | RSS after TTS / after TTS + STT (measured in the core before the CLI was removed) | 493 MB / 647 MB |
 | Swap during all tests | 0 MB |
 
+### Skydive features found in the stream video (IDs S1–S9 in docs/research.md)
+
+All runs: installed app, `--run`, Claude Code CLI (haiku), real input events, results checked in screenshots or
+window bounds. Details per feature in docs/VIDEO-LEARNINGS.md.
+
+| ID | Feature | Status | Evidence |
+|---|---|---|---|
+| S1 | Pill shows a short task title for the whole task | Verified | "Split screen layout", "Draw a smiley face", "Hold W on gas pedal", "Reply in red" |
+| S2 | Replies as dark on-screen capsules, last 3 stacked, dot while working | Verified | Screenshot: capsule under the pill with the trailing dot; `--demo` shows two stacked |
+| S3 | Restyle replies: color, background, size | Verified | "Reply on screen with: Yes, I can hear you. Write it in red and way bigger." → `style(#FF0000, size 28)`, red capsule on screen, 3.6 s |
+| S4 | Freehand drawing (`path`: one drag through many points) | Verified | "Draw a smiley face on the sketch pad in Safari" → 4 strokes, 102 points, a recognisable smiley, 13 s |
+| S5 | Hold keys for games (`hold`) | Verified | "hold down the W key for 2 seconds" → the test page measured 2.0 s. The first try landed in the address bar; it noticed and fixed it itself |
+| S6 | Arrange windows (`window`: app, x, y, w, h via Accessibility) | Verified | "Put TextEdit on the left half of the screen and Font Book on the right half" → bounds 0/960 × 960 wide each, 12 s |
+| S7 | Speak replies aloud (Kokoro) | Verified | "What is the capital of Japan?" → "Tokyo." shown and spoken 1.13 s later (cold voice load). In-app **Download voice**: the archive's layout was verified to unpack to `model.int8.onnx` + `voices.bin` + `tokens.txt` |
+| S8 | Several standing tasks in one session | Built | Steering (F10) feeds new instructions into the running loop; one session keeps its context. Not stress-tested with parallel games |
+| S9 | Act on a second display | Not built | Capture is main-display only; this Mac has one display, so it couldn't be verified either |
+
+CAPTCHA solving is in the video and deliberately not replicated.
+
 ### End-to-end with the Claude Code CLI
 
 Run in the installed app with `--run "<instruction>"`, with real input events, and checked with screenshots.
@@ -115,10 +136,11 @@ because the model kept re-verifying that Claude had quit.
 
 ### Automated tests
 
-`swift run altitude-tests`: **43 passed, 0 failed**. They cover the streaming action parser, context compaction,
+`swift run altitude-tests`: **38 passed, 0 failed** (the conversation-store and saved-context tests went with
+conversations; two tests for reading `say` early were added). They cover the streaming action parser, context compaction,
 key combos, frame-to-screen mapping, SSE delta parsing for all three wire formats, request bodies (OpenAI image
 detail, Anthropic `cache_control`, Gemini inline data), lenient settings decode, the word-accuracy metric, the
-Whisper hallucination filter, the Claude Code and Codex CLI event parsing, saving and restoring the conversation, the conversation store (order, crash recovery, delete, import), and the pixel-exact "screen unchanged" check. UI flows were checked by launching the app with `--demo`, which plays a scripted
+Whisper hallucination filter, the Claude Code and Codex CLI event parsing, and the pixel-exact "screen unchanged" check. UI flows were checked by launching the app with `--demo`, which plays a scripted
 session through the real event path, and taking screenshots.
 
 ## Optimizations made
@@ -129,7 +151,7 @@ session through the real event path, and taking screenshots.
   (minimum macOS 15.5). It also made `say` faster: 2.9 s → 2.0 s cold.
 - The speech runtime is weak-linked. If it can't load (older macOS on Intel), the app still launches without spoken
   status. This was verified by deleting the dylibs from a copy of the bundle.
-- The overlay is still when idle (0.0% CPU while open). The progress arc while a task runs is a Core Animation layer,
+- The overlay is still when idle (0.0% CPU while open). The orb's breathing while a task runs is a Core Animation layer,
   so it costs our process nothing per frame.
 - Idle unload: Whisper after 2 minutes, Kokoro after 3 minutes, the warm `claude` process after 60 seconds. Nothing loads until
   first use. On Macs with 8 GB or less, the small Whisper model is replaced by base.
@@ -142,7 +164,9 @@ session through the real event path, and taking screenshots.
 - Real clicks and typing need the user to grant Accessibility to Altitude. Esc-Esc in other apps needs it as well.
 - Each Claude Code CLI step pays about 1.3 s of process start-up. One spare process is kept warm to hide it, but two
   quick steps in a row can still wait for a fresh one.
-- The bundle is ad-hoc signed, not notarized, so Gatekeeper asks on first open (right-click › Open).
+- The bundle is signed with a self-signed "Altitude Release" certificate, not notarized, so Gatekeeper asks on first
+  open (Open Anyway). Local builds use the same certificate, so permissions survive rebuilds and updates.
+- Only the main display is seen and controlled (S9).
 - The x86_64 slice is built and linked but was not run (Rosetta is off on this Mac). On Intel Macs running macOS 14,
   spoken status may be unavailable: sherpa's x86_64 onnxruntime targets 15.5, and the app falls back to text.
 - Not tested on a real 8 GB machine or a notched display. The memory figures above and the safe-area code are the

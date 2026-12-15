@@ -73,6 +73,72 @@ public final class InputDriver: @unchecked Sendable {
         agentPoint = b
     }
 
+    /// One mouse-down drag through every point (freehand drawing).
+    public func path(_ pts: [CGPoint]) async {
+        guard let first = pts.first else { return }
+        await move(to: first)
+        post(.leftMouseDown, first, .left, clickState: 1)
+        var prev = first
+        for p in pts.dropFirst() {
+            let steps = max(1, Int(hypot(p.x - prev.x, p.y - prev.y) / 8))   // ~8 pt per event so apps see a smooth stroke
+            for i in 1...steps {
+                let q = CGPoint(x: prev.x + (p.x - prev.x) * Double(i) / Double(steps), y: prev.y + (p.y - prev.y) * Double(i) / Double(steps))
+                post(.leftMouseDragged, q, .left)
+                onCursor?(q, .drag)
+                try? await Task.sleep(nanoseconds: 4_000_000)
+            }
+            prev = p
+        }
+        post(.leftMouseUp, prev, .left, clickState: 1)
+        agentPoint = prev
+    }
+
+    /// Holds a key (or combo) down, for games: "w" for 1.5 s.
+    public func hold(_ combo: String, seconds: Double) async {
+        if let p = agentPoint { onCursor?(p, .key) }
+        guard let (code, flags) = Self.parseCombo(combo), !dryRun else { return }
+        func send(_ down: Bool) {
+            guard let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return }
+            e.flags = flags; e.post(tap: .cghidEventTap)
+        }
+        send(true)
+        // Games read key state; resend repeats like a real held key.
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            if let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) {
+                e.flags = flags; e.setIntegerValueField(.keyboardEventAutorepeat, value: 1); e.post(tap: .cghidEventTap)
+            }
+        }
+        send(false)
+    }
+
+    /// Moves and resizes an app's front window (global top-left coordinates) through Accessibility.
+    @discardableResult
+    public static func placeWindow(app name: String, frame: CGRect) -> Bool {
+        let q = name.lowercased()
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        guard let app = apps.first(where: { $0.localizedName?.lowercased() == q }) ?? apps.first(where: { $0.localizedName?.lowercased().contains(q) == true })
+        else { return false }
+        let ax = AXUIElementCreateApplication(app.processIdentifier)
+        var win: CFTypeRef?
+        if AXUIElementCopyAttributeValue(ax, kAXFocusedWindowAttribute as CFString, &win) != .success || win == nil {
+            var list: CFTypeRef?
+            AXUIElementCopyAttributeValue(ax, kAXWindowsAttribute as CFString, &list)
+            win = (list as? [AXUIElement])?.first
+        }
+        guard let w = win else { return false }
+        let window = w as! AXUIElement   // CFTypeRef from AX is always an AXUIElement here
+        var origin = frame.origin, size = frame.size
+        // Size, move, size again: some apps clamp the size against the old position.
+        let sz = AXValueCreate(.cgSize, &size)!, pos = AXValueCreate(.cgPoint, &origin)!
+        AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sz)
+        let moved = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, pos) == .success
+        AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sz)
+        app.activate()
+        return moved
+    }
+
     public func scroll(at p: CGPoint, dy: Int) async {
         await move(to: p)
         onCursor?(p, .scroll)

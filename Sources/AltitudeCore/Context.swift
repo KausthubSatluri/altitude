@@ -11,6 +11,7 @@ public struct StreamingActionParser {
     private var escaped = false
     private var objectStart: String.Index?
     public private(set) var status: String?
+    public private(set) var say: String?
 
     public init() {}
 
@@ -20,6 +21,7 @@ public struct StreamingActionParser {
     public mutating func feed(_ chunk: String) -> [[String: Any]] {
         text += chunk
         if status == nil, let s = Self.stringField("status", in: text) { status = s }
+        if say == nil, let s = Self.stringField("say", in: text) { say = s }
         var found: [[String: Any]] = []
         var i = text.index(text.startIndex, offsetBy: scanned)
         while i < text.endIndex {
@@ -115,18 +117,6 @@ public struct ContextWindow {
     }
 
     public mutating func reset() { turns = []; summary = "" }
-
-    // Saved after every step so follow-ups still work after a relaunch. Screenshots are never stored, only text.
-    private struct Saved: Codable { var turns: [Turn]; var summary: String }
-    public func save(to url: URL) {
-        if turns.isEmpty && summary.isEmpty { try? FileManager.default.removeItem(at: url); return }
-        try? JSONEncoder().encode(Saved(turns: turns, summary: summary)).write(to: url, options: .atomic)
-    }
-    public mutating func restore(from url: URL) {
-        guard let s = try? JSONDecoder().decode(Saved.self, from: Data(contentsOf: url)) else { return }
-        turns = s.turns; summary = s.summary
-        compact()   // settings may have shrunk since it was saved
-    }
 }
 
 /// Tiny disk cache for text-only requests (CLI `ask`): identical prompt+model returns instantly with zero tokens.

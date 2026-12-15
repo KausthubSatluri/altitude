@@ -73,8 +73,8 @@ public enum ModelSpeed: String, Codable, CaseIterable, Sendable { case `default`
 
 public struct Hotkey: Codable, Hashable, Sendable {
     public var keyCode: UInt32 = 49        // space
-    public var modifiers: UInt32 = 0x1000  // Carbon controlKey
-    public init(keyCode: UInt32 = 49, modifiers: UInt32 = 0x1000) { self.keyCode = keyCode; self.modifiers = modifiers }
+    public var modifiers: UInt32 = 0x0800  // Carbon optionKey: ⌥Space
+    public init(keyCode: UInt32 = 49, modifiers: UInt32 = 0x0800) { self.keyCode = keyCode; self.modifiers = modifiers }
 }
 
 public struct Settings: Codable, Sendable {
@@ -133,7 +133,7 @@ extension Settings {
         providers = v("providers", providers); activeProvider = v("activeProvider", activeProvider)
         fastProvider = v("fastProvider", fastProvider); customInstructions = v("customInstructions", customInstructions)
         actionSpeed = v("actionSpeed", actionSpeed); modelSpeed = v("modelSpeed", modelSpeed)
-        keepFocus = v("keepFocus", keepFocus); autoListen = v("autoListen", autoListen); hotkey = v("hotkey", hotkey); memory = v("memory", memory)
+        keepFocus = v("keepFocus", keepFocus); autoListen = v("autoListen", autoListen); hotkey = v("hotkey", hotkey); if hotkey == Hotkey(modifiers: 0x1000) { hotkey = Hotkey() }   // ⌃Space was the default before 1.0; memory = v("memory", memory)
         useMemory = v("useMemory", useMemory); sttModel = v("sttModel", sttModel)
         ttsEnabled = v("ttsEnabled", ttsEnabled); ttsVoice = v("ttsVoice", ttsVoice); ttsSpeed = v("ttsSpeed", ttsSpeed)
         maxSteps = v("maxSteps", maxSteps); screenshotWidth = v("screenshotWidth", screenshotWidth)

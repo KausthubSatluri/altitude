@@ -54,7 +54,7 @@ mid-sentence, sees the passage of time, and can be interrupted at any moment.
 The ID is used in docs/REPORT.md.
 
 ### Launch and window
-- F1. Open from the main app button, the Dock icon, or a global shortcut (default **Control+Space**, user configurable).
+- F1. Open from the main app button, the Dock icon, or a global shortcut (Skydive default **Control+Space**, user configurable; Altitude uses **Option+Space**).
 - F2. Overlay appears at the **top center** of the screen and can be dragged to either **top corner**.
 - F3. Pressing the shortcut again, or hovering and clicking **X**, minimizes it.
 - F4. Dock menu: **Send Feedback** and **Quit**.
@@ -95,6 +95,75 @@ The ID is used in docs/REPORT.md.
 
 ### Privacy
 - F29. No screen images or audio are stored. It only listens while active.
+
+## From a long hands-on stream (watched frame by frame)
+
+Source: Max Blade, "OpenAI just dropped Skydive (I pushed it to the limits)", https://www.youtube.com/watch?v=xPQhHj4Gprw
+(28 min, recorded live on launch day). Watched as frames every 2 s, with 1 fps close-up crops of the overlay, and
+transcribed locally with whisper.cpp. The full timestamped transcript with UI notes is kept local
+(`docs/skydive-transcript.md`, gitignored, because it is third-party content).
+
+### Overlay, exactly
+- **Position:** top center, its top edge just below the menu bar. Orb about 36 to 40 pt wide. The pill hangs directly under
+  it, and the orb overlaps the pill's top edge by about a quarter of its height. It stays there over full-screen games and
+  browsers. When a window's toolbar is under it, it simply floats over the toolbar.
+- **Orb:** a cyan to sky-blue flower or cloud blob (about 7 soft lobes), with a darker navy cursor arrow inside. Idle or
+  listening: desaturated and slightly grey. On speech it brightens to a saturated blue. While working, the lobes' shading
+  slowly turns and the inner arrow fades in and out (about 1 s period). There is no ring, spinner or glow around it.
+- **Pill:** a capsule about 22 pt tall with 11 to 12 pt medium text. The material follows the background: a light frosted
+  lavender or white over bright wallpapers with dark text, and a translucent graphite over dark apps with white text (macOS
+  vibrancy). On the right is the stop button: a white or black filled circle of about 14 pt with a small rounded square.
+  The pill only ever holds one short line.
+- **Pill text** has three states:
+  1. `Listening` (idle, mic open).
+  2. `Working` (thinking before a task title exists).
+  3. A **2 to 4 word imperative task title** the model writes once per task and keeps until the task ends. Examples:
+     "Mow the lawn", "Walk in circles", "Beat the game", "Draw Iron Man", "Draw usage diagram", "Drive around",
+     "Beat the computer at chess", "Scroll YouTube Shorts", "Play GeoGuessr", "Close activity windows".
+
+  It is not a stream of step-by-step statuses. While the model thinks, the title text dims softly (a shimmer).
+- **Typing:** the text entry lives inside the same pill, with the placeholder "What should the task do?". No separate
+  window opens.
+- **Replies:**
+  - A **black capsule with white text** (about 15 pt regular, radius equal to half its height, about 14 pt horizontal
+    padding) is placed under the overlay, near the middle of the screen.
+  - While the reply is still streaming, a small black dot sits just right of the capsule (a typing indicator). It goes
+    away when the reply is complete.
+  - Short replies stay one line. During a long session they become a small black box (top right of the screen) that
+    stacks the last 3 short lines.
+  - When asked "write that in red" or "make it way bigger", the same capsule redraws with red text or a much larger size.
+    A dotted selection rectangle flashes around it while it changes.
+- **Agent cursor:** a standard-looking black arrow with a white outline, bigger than the system pointer, that glides
+  between targets.
+- **Drawing:** in a web paint app (Kleki) it draws with real mouse drags: freehand curves (a face outline), shape tools,
+  bucket fills, thin detail strokes, and later a diagram with boxes, straight and curved arrows, and text.
+
+### Capabilities shown
+- Opens apps through Spotlight-style search. Drives Blender (pan, orbit, full screen, buttons), browser games (holds
+  W/arrow keys and steers by short taps), a 3D driving game (follows spoken steering corrections live), YouTube Studio
+  (changes the title and uploads a thumbnail), and chess.com (plays a full game while narrating).
+- **Steering while working:** "go left a little bit more", "even closer", "stop" are applied mid-task without restarting.
+- **Window layout on request:** "50/50 on my main monitor", "chess on top, game on bottom, code on the right, 25/25/50",
+  "set it to 25% in the bottom right corner".
+- **Several tasks at once:** keeps chess, YouTube Shorts, GeoGuessr, a driving game and chat replies going by switching
+  between them ("I can keep track of multiple tasks and switch between them ... I make desktop moves one at a time").
+- **Second monitor:** opens and edits a page on the side monitor while the main task continues.
+- **Talks back:** only with a helper. Skydive cannot speak (it says "I listen, but reply visually"), so the streamer had a
+  coding agent build a local Kokoro text-to-speech app ("Skydive Voice") that it pastes replies into. After that it
+  narrates the chess game aloud.
+- **Its own limits:** "my view/action cycle is too slow to time obstacles reliably here" in a fast runner game.
+- **CAPTCHA solving** is shown at length. It is **not replicated in Altitude**, deliberately.
+
+### More feature IDs (S, from the stream; F30 and up are used by Altitude-only rows in REPORT.md)
+- S1. Pill shows a short task title that lasts for the whole task, with Listening and Working between tasks.
+- S2. Replies as a black on-screen capsule with a streaming dot. The last few lines stack.
+- S3. Restyle replies on request: text color, background, size.
+- S4. Freehand drawing in paint apps (multi-point mouse drags).
+- S5. Hold keys for games ("keep the gas down").
+- S6. Arrange windows into halves, quarters and exact splits on request.
+- S7. Speak replies aloud (Skydive cannot; Altitude uses bundled Kokoro).
+- S8. Interleave several standing tasks in one session.
+- S9. Act on a second display. (Not yet in Altitude: it captures the main display only.)
 
 ## Our design (Altitude)
 
