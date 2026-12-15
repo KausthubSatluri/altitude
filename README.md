@@ -70,6 +70,16 @@ On first launch, a setup sheet asks for:
 into the list, or switch Altitude on if it is already listed. macOS only applies Screen Recording after a relaunch,
 so the panel offers **Reopen Altitude**.
 
+**Switched on but Altitude still doesn't see it?** That happens after updating from 1.0.0 or 1.0.1: macOS keeps the
+switch for the old copy, and it no longer applies. Click **On but not detected? Reset and reopen** in that panel, or
+run this, quit and reopen Altitude, and allow it again:
+
+```sh
+tccutil reset All dev.altitude.Altitude
+```
+
+From 1.0.2 on, releases share one signature, so updates keep your permissions.
+
 ### Voice
 
 Voice input works out of the box: the English Whisper model (base.en, 57 MB) ships inside the app and runs offline.

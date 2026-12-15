@@ -32,7 +32,9 @@ final class PermissionHelper {
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.isMovableByWindowBackground = true
-        p.contentView = NSHostingView(rootView: DragHelperView(kind: kind, close: { [weak self] in self?.close() }))
+        let host = NSHostingView(rootView: DragHelperView(kind: kind, close: { [weak self] in self?.close() }))
+        p.contentView = host
+        p.setContentSize(host.fittingSize)   // fit the reset button instead of clipping it
         panel = p
         place(p)
         p.orderFrontRegardless()
@@ -64,6 +66,16 @@ final class PermissionHelper {
             origin = NSPoint(x: r.midX - size.width / 2, y: max(screen.visibleFrame.minY + 8, bottom - size.height - 12))
         }
         if p.frame.origin != origin { p.setFrameOrigin(origin) }
+    }
+
+    /// For a switch that's on but not detected: macOS kept the grant for an older build of Altitude.
+    /// Clearing Altitude's entries (only its own) lets the next request start fresh.
+    static func resetAndRelaunch() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        p.arguments = ["reset", "All", Bundle.main.bundleIdentifier ?? "dev.altitude.Altitude"]
+        try? p.run(); p.waitUntilExit()
+        relaunch()
     }
 
     /// Screen Recording only takes effect after a relaunch.
@@ -119,6 +131,11 @@ struct DragHelperView: View {
             if kind == .screen {   // macOS often reports the grant only after a relaunch, so offer it right away
                 Button(granted ? "Reopen Altitude" : "Switched it on? Reopen Altitude") { PermissionHelper.relaunch() }
                     .buttonStyle(AltButtonStyle(kind: .primary, height: 28))
+            }
+            if !granted {
+                Button("On but not detected? Reset and reopen") { PermissionHelper.resetAndRelaunch() }
+                    .buttonStyle(AltButtonStyle(kind: .plain, height: 24))
+                    .accessibilityHint("Clears Altitude's old permission entries, then reopens it so you can allow it again")
             }
         }
         .padding(16)

@@ -6,7 +6,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-VERSION="${VERSION:-1.0.1}"
+VERSION="${VERSION:-1.0.2}"
 DIST="$ROOT/dist"; APP="$DIST/Altitude.app"
 
 # Universal only if every static lib carries both slices (scripts/bootstrap.sh builds them).
@@ -58,8 +58,13 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </dict></plist>
 EOF
 
-codesign --force --sign - "$APP/Contents/Frameworks/"*.dylib
-codesign --force --sign - --identifier dev.altitude.Altitude "$APP"
+# Releases are signed with one self-signed "Altitude Release" certificate (no personal details in it) when this Mac
+# has it, so macOS keeps Screen Recording / Accessibility grants across updates. Ad-hoc signatures change with every
+# build, and then the switches in System Settings stay on but no longer apply.
+REL="${RELEASE_IDENTITY:-$(security find-identity -p codesigning | awk -F'"' '/"Altitude Release"/ {print $2; exit}')}"
+codesign --force --sign "${REL:--}" "$APP/Contents/Frameworks/"*.dylib
+codesign --force --sign "${REL:--}" --identifier dev.altitude.Altitude "$APP"
+echo "release signed with: ${REL:-ad-hoc}"
 codesign --verify --deep --strict "$APP"
 
 rm -f "$DIST/Altitude.zip" "$DIST/Altitude.dmg"
