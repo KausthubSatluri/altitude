@@ -9,7 +9,7 @@ public struct Frame: Sendable {
     public let jpeg: Data
     public let pixelSize: CGSize      // size of the JPEG the model sees
     public let screenSize: CGSize     // main display size in points
-    public let hash: UInt64           // 8x8 average hash: equal hashes = "screen unchanged"
+    public let hash: UInt64           // hash of every pixel: equal hashes = "screen unchanged"
     public let capturedAt: Date
 
     public init(jpeg: Data, pixelSize: CGSize, screenSize: CGSize, hash: UInt64, capturedAt: Date) {
@@ -41,7 +41,7 @@ public enum Screen {
         cfg.showsCursor = true
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
         return Frame(jpeg: encodeJPEG(image, quality: quality), pixelSize: CGSize(width: image.width, height: image.height),
-                     screenSize: CGSize(width: display.width, height: display.height), hash: averageHash(image), capturedAt: Date())
+                     screenSize: CGSize(width: display.width, height: display.height), hash: contentHash(image), capturedAt: Date())
     }
 
     public static func encodeJPEG(_ image: CGImage, quality: Double) -> Data {
@@ -53,14 +53,12 @@ public enum Screen {
     }
 
     /// 64-bit average hash of an 8x8 grayscale thumbnail.
-    public static func averageHash(_ image: CGImage) -> UInt64 {
-        var px = [UInt8](repeating: 0, count: 64)
-        guard let ctx = CGContext(data: &px, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 8,
-                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return 0 }
-        ctx.interpolationQuality = .medium
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: 8, height: 8))
-        let mean = px.reduce(0) { $0 + Int($1) } / 64
-        return px.enumerated().reduce(UInt64(0)) { $1.element > mean ? $0 | (1 << UInt64($1.offset)) : $0 }
+    /// Exact: any changed pixel changes it. (An 8x8 average hash missed small changes like a calculator's new digits,
+    /// so the model was told the screen hadn't changed.)
+    public static func contentHash(_ image: CGImage) -> UInt64 {
+        guard let data = image.dataProvider?.data as Data? else { return UInt64.random(in: 1...UInt64.max) }   // unknown = changed
+        var h = Hasher(); h.combine(data)
+        return UInt64(bitPattern: Int64(h.finalize()))
     }
 
     /// Short text context that is far cheaper than pixels: front app and its window titles.

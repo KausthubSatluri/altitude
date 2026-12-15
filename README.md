@@ -5,6 +5,14 @@ want ("make the title bold", "where do I turn on dark mode?"), and Altitude sees
 clicks, types, and draws arrows and checklists over your apps. It is a native, double-clickable Mac app with its own
 window, icon and menus.
 
+<p align="center">
+  <img src="docs/media/altitude-calculator.gif" width="49%" alt="Altitude opens Calculator, clicks 1 2 × 3 4 =, checks the display shows 408 and reports it">
+  <img src="docs/media/altitude-guide.gif" width="49%" alt="Asked which buttons clear and answer, Altitude circles and labels AC and = in Calculator without clicking">
+</p>
+<p align="center"><sub>Left: "Open Calculator and click its buttons to work out 12 times 34". Right: "Show me which button clears
+everything and which one gives the answer. Point at them, don't click." Real, unedited runs with the Claude Code CLI
+(haiku), trimmed and cropped.</sub></p>
+
 It works with any model:
 - **Your coding-agent subscription:** the Claude Code CLI (the default) or the Codex CLI. No API key needed.
 - **Local:** Ollama, LM Studio, llama.cpp or MLX.
@@ -62,13 +70,17 @@ On first launch, a setup sheet asks for:
 into the list, or switch Altitude on if it is already listed. macOS only applies Screen Recording after a relaunch,
 so the panel offers **Reopen Altitude**.
 
-### Voice models (one-time, local)
+### Voice
+
+Voice input works out of the box: the English Whisper model (base.en, 57 MB) ships inside the app and runs offline.
+When you open Altitude with the shortcut, it starts listening; **click the pill to type instead**. Turn that off in
+Settings › General › "Listen when Altitude opens". Optional extras, downloaded once:
 
 ```sh
 M=~/Library/Application\ Support/Altitude/models; mkdir -p "$M"
-# Whisper (English, 57 MB). small.en (190 MB) is more accurate.
-curl -L -o "$M/ggml-base.en-q5_1.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin
-# Kokoro TTS (int8)
+# More accurate speech recognition (190 MB): pick "small.en" in Settings › Voice afterwards.
+curl -L -o "$M/ggml-small.en-q5_1.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin
+# Spoken status updates (Kokoro TTS, off by default; turn on in Settings › Voice)
 curl -L https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2 | tar -xj -C "$M"
 mv "$M/kokoro-int8-multi-lang-v1_1" "$M/kokoro"
 ```
@@ -78,7 +90,8 @@ mv "$M/kokoro-int8-multi-lang-v1_1" "$M/kokoro"
 | Action | How |
 |---|---|
 | Open or close Altitude | **⌃Space** (change it in Settings), the Dock icon, or the button in the main window |
-| Type a request | click the status pill, or **⌘L** |
+| Talk | just start speaking: Altitude listens as soon as it opens |
+| Type a request | click the status pill (or the orb), or **⌘L** |
 | Switch between voice and typing | **⌘D** |
 | Steer | send a new instruction while it works |
 | Stop the task | the **Stop** button, or **Esc Esc** |

@@ -86,6 +86,7 @@ public struct Settings: Codable, Sendable {
     public var actionSpeed: ActionSpeed = .balanced
     public var modelSpeed: ModelSpeed = .default
     public var keepFocus: Bool = true
+    public var autoListen: Bool = true   // the overlay starts listening when you open it; clicking it switches to typing
     public var hotkey = Hotkey()
     public var memory: [String] = []
     public var useMemory: Bool = true
@@ -132,7 +133,7 @@ extension Settings {
         providers = v("providers", providers); activeProvider = v("activeProvider", activeProvider)
         fastProvider = v("fastProvider", fastProvider); customInstructions = v("customInstructions", customInstructions)
         actionSpeed = v("actionSpeed", actionSpeed); modelSpeed = v("modelSpeed", modelSpeed)
-        keepFocus = v("keepFocus", keepFocus); hotkey = v("hotkey", hotkey); memory = v("memory", memory)
+        keepFocus = v("keepFocus", keepFocus); autoListen = v("autoListen", autoListen); hotkey = v("hotkey", hotkey); memory = v("memory", memory)
         useMemory = v("useMemory", useMemory); sttModel = v("sttModel", sttModel)
         ttsEnabled = v("ttsEnabled", ttsEnabled); ttsVoice = v("ttsVoice", ttsVoice); ttsSpeed = v("ttsSpeed", ttsSpeed)
         maxSteps = v("maxSteps", maxSteps); screenshotWidth = v("screenshotWidth", screenshotWidth)

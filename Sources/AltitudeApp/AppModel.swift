@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import AltitudeCore
 import SwiftUI
@@ -78,8 +79,13 @@ final class AppModel: ObservableObject {
         return FileHandle(forWritingAtPath: path)
     }()
 
+    func log(_ line: String) {
+        guard let eventLog else { return }
+        eventLog.seekToEndOfFile(); eventLog.write(Data("\(String(format: "%.2f", Date().timeIntervalSince1970)) \(line)\n".utf8))
+    }
+
     func handle(_ e: AgentEvent) {
-        if let eventLog { eventLog.seekToEndOfFile(); eventLog.write(Data("\(String(format: "%.2f", Date().timeIntervalSince1970)) \(e)\n".utf8)) }
+        log("\(e)")
         switch e {
         case .status(let s): withAnimation(Motion.quick) { status = s }; record(s, action: false)
         case .say(let s): show(reply: s); updateRun { $0.reply = s }
@@ -111,6 +117,7 @@ final class AppModel: ObservableObject {
     }
 
     func show(reply text: String) {
+        log("reply(\(text))")
         withAnimation(Motion.menu) { reply = text }
         replyHide?.cancel()
         let w = DispatchWorkItem { [weak self] in withAnimation(Motion.menu) { self?.reply = nil } }
@@ -201,7 +208,7 @@ final class AppModel: ObservableObject {
     }
 
     private func record(_ text: String, action: Bool) {
-        let skip: Set<String> = ["Ready", "Listening", "Stopped", "Something went wrong"]
+        let skip: Set<String> = ["Ready", "Listening · click to type", "Stopped", "Something went wrong"]
         guard !skip.contains(text) else { return }
         updateRun { r in
             if r.steps.last?.text != text { r.steps.append(.init(text: text, at: Date(), isAction: action)) }
@@ -228,18 +235,24 @@ final class AppModel: ObservableObject {
 
     func startListening() {
         unloadVoice?.cancel()
+        log("voice: starting (mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue))")
         Listener.requestPermission { ok in
             Task { @MainActor in
+                self.log("voice: permission \(ok)")
                 guard ok else { self.show(reply: "Microphone access is off. Turn it on in System Settings > Privacy & Security > Microphone."); return }
                 do {
-                    if self.whisper == nil { self.whisper = try Whisper(model: Whisper.modelURL(self.settings.sttModel)) }
+                    if self.whisper == nil {
+                        self.whisper = try Whisper(model: Whisper.modelURL(self.settings.sttModel))
+                        self.log("voice: speech model loaded from \(Whisper.modelURL(self.settings.sttModel).path)")
+                    }
                     let l = self.listener ?? Listener(whisper: self.whisper!)
                     l.onText = { t in Task { @MainActor in self.send(t) } }
                     l.onLevel = { v in Task { @MainActor in self.speakingLevel = v } }
                     l.onSpeaking = { s in Task { @MainActor in withAnimation(Motion.quick) { self.userSpeaking = s } } }
                     try l.start()
                     self.listener = l
-                    withAnimation(Motion.quick) { self.voiceMode = true; self.muted = false; if !self.working { self.status = "Listening" } }
+                    self.log("voice: listening with \(Whisper.modelURL(self.settings.sttModel).path)")
+                    withAnimation(Motion.quick) { self.voiceMode = true; self.muted = false; if !self.working { self.status = "Listening · click to type" } }
                 } catch { self.show(reply: "Voice unavailable: \(error.localizedDescription)") }
             }
         }

@@ -72,11 +72,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             OverlayController.shared.setUp()
             AnnotationController.shared.setUp()
             AppModel.shared.registerHotKey()
-            if CommandLine.arguments.contains("--overlay") { OverlayController.shared.show() }
+            if CommandLine.arguments.contains("--overlay") { OverlayController.shared.show(listen: CommandLine.arguments.contains("--listen")) }
             if CommandLine.arguments.contains("--demo") { OverlayController.shared.show(); AppModel.shared.demo() }
             // `--run "instruction"`: open the overlay and start a task (scripting and end-to-end tests).
             let args = CommandLine.arguments
-            if let i = args.firstIndex(of: "--run"), i + 1 < args.count { OverlayController.shared.show(); AppModel.shared.send(args[i + 1]) }
+            // `--hide-others`: a clean desktop for recordings; everything comes back when Altitude quits.
+            if args.contains("--hide-others") { NSApp.hideOtherApplications(nil); self.hidOthers = true }
+            if let i = args.firstIndex(of: "--run"), i + 1 < args.count {
+                OverlayController.shared.show()
+                AppModel.shared.newConversation()   // scripted tasks never land in the conversation you have open
+                AppModel.shared.send(args[i + 1])
+            }
+            if args.contains(where: { ["--run", "--overlay", "--demo"].contains($0) }) {   // scripted: overlay only, no main window
+                DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.hasPrefix("home") == true }.forEach { $0.orderOut(nil) } }
+            }
             // A plain launch always shows the window, even if it was closed when Altitude last quit.
             if !args.contains(where: { ["--run", "--overlay", "--demo"].contains($0) }) { AppModel.shared.showHome() }
         }
@@ -101,11 +110,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return m
     }
 
+    private var hidOthers = false
+
     func applicationWillTerminate(_ notification: Notification) {
+        if hidOthers { NSApp.unhideAllApplications(nil) }
         CLIModel.Pool.shared.drain()
     }
 
-    @objc func openOverlay() { MainActor.assumeIsolated { OverlayController.shared.show() } }
+    @objc func openOverlay() { MainActor.assumeIsolated { OverlayController.shared.show(listen: true) } }
     @objc func feedback() { Self.sendFeedback() }
     static func sendFeedback() { NSWorkspace.shared.open(URL(string: "https://github.com/carbongotfound/altitude/issues/new")!) }
 }

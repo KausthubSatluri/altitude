@@ -251,7 +251,7 @@ struct HomePane: View {
                         OverlayController.shared.show()
                     }
                     HStack(spacing: 16) {
-                        Button { OverlayController.shared.show() } label: {
+                        Button { OverlayController.shared.show(listen: true) } label: {
                             HStack(spacing: 8) { Text("Open Altitude"); Keycap(text: HotKey.describe(model.settings.hotkey)) }
                         }
                         .buttonStyle(AltButtonStyle(kind: .secondary))

@@ -15,7 +15,7 @@ public final class Whisper: @unchecked Sendable {
         cp.use_gpu = gpu
         cp.flash_attn = true
         guard let c = whisper_init_from_file_with_params(model.path, cp) else {
-            throw ProviderError(message: "could not load Whisper model \(model.lastPathComponent)")
+            throw ProviderError(message: "the speech model \(model.lastPathComponent) is missing or damaged. Reinstall Altitude, or put it in \(Paths.models.path)")
         }
         ctx = c
     }
@@ -49,7 +49,12 @@ public final class Whisper: @unchecked Sendable {
         return ["you", "thank you.", "thanks for watching!", "."].contains(t.lowercased()) ? "" : t
     }
 
-    public static func modelURL(_ name: String) -> URL { Paths.models.appendingPathComponent(name) }
+    /// A model you downloaded wins; otherwise the base.en model bundled in Altitude.app.
+    public static func modelURL(_ name: String) -> URL {
+        let local = Paths.models.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: local.path) { return local }
+        return Bundle.main.url(forResource: "ggml-base.en-q5_1", withExtension: "bin") ?? local
+    }
 }
 
 /// Microphone capture with a simple energy VAD. Each finished utterance (a pause of `silence` s) is transcribed and
@@ -80,8 +85,11 @@ public final class Listener: @unchecked Sendable {
 
     public func start() throws {
         guard !running else { return }
+        // Without an input device the tap below raises an Objective-C exception, which Swift can't catch.
+        guard AVCaptureDevice.default(for: .audio) != nil else { throw ProviderError(message: "no microphone found. Connect one, or click Altitude to type") }
         let input = engine.inputNode
         let fmt = input.outputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw ProviderError(message: "the microphone isn't available. Click Altitude to type") }
         converter = AVAudioConverter(from: fmt, to: target)
         input.installTap(onBus: 0, bufferSize: 1600, format: fmt) { [weak self] buf, _ in self?.ingest(buf) }
         engine.prepare()

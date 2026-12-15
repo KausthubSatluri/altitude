@@ -6,7 +6,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-1.0.1}"
 DIST="$ROOT/dist"; APP="$DIST/Altitude.app"
 
 # Universal only if every static lib carries both slices (scripts/bootstrap.sh builds them).
@@ -30,6 +30,11 @@ for s in 16 32 128 256 512; do
   "$BIN/AltitudeApp" --render-logo "$ICONSET/icon_${s}x${s}@2x.png" $((s * 2))
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Altitude.icns"; rm -rf "$ICONSET"
+
+# The English speech model (57 MB) ships inside the app, so voice works offline on first use.
+STT="vendor/models/ggml-base.en-q5_1.bin"
+[ -f "$STT" ] || { mkdir -p vendor/models; curl -fL --retry 3 -o "$STT" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin; }
+cp "$STT" "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

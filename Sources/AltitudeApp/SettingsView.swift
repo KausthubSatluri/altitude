@@ -32,6 +32,7 @@ struct GeneralSettings: View {
                 Picker("Mouse speed", selection: $model.settings.actionSpeed) {
                     Text("Deliberate").tag(ActionSpeed.deliberate); Text("Balanced").tag(ActionSpeed.balanced); Text("Fast").tag(ActionSpeed.fast)
                 }
+                Toggle("Listen when Altitude opens (click it to type instead)", isOn: $model.settings.autoListen)
                 Toggle("Keep focus in Altitude (type while it controls your apps)", isOn: $model.settings.keepFocus)
             }
             Section {

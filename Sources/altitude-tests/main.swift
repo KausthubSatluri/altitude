@@ -1,3 +1,4 @@
+import CoreGraphics
 // Assert-based tests (Command Line Tools ship no XCTest). Run: swift run altitude-tests
 import Foundation
 import AltitudeCore
@@ -160,6 +161,19 @@ do {
     check(imported?.runs.map(\.instruction) == ["first", "second"] && FileManager.default.fileExists(atPath: store.contextFile(imported!.id).path)
           && !FileManager.default.fileExists(atPath: runsFile.path), "old history imports as one conversation")
     try? FileManager.default.removeItem(at: dir)
+}
+
+// "Screen unchanged" must notice small changes, e.g. two new digits on a calculator.
+do {
+    func image(dot: Bool) -> CGImage {
+        let ctx = CGContext(data: nil, width: 1024, height: 576, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(gray: 0.2, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 1024, height: 576))
+        if dot { ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 500, y: 300, width: 6, height: 9)) }
+        return ctx.makeImage()!
+    }
+    check(Screen.contentHash(image(dot: false)) == Screen.contentHash(image(dot: false)), "same screen, same hash")
+    check(Screen.contentHash(image(dot: false)) != Screen.contentHash(image(dot: true)), "a 6x9 px change is detected")
 }
 
 print("\(passed) passed, \(failures) failed")

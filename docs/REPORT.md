@@ -55,6 +55,8 @@ clicks and keystrokes on this Mac, driven by the Claude Code CLI as the model.
 | F30 | Activity log | Verified | Each task with its steps on a timeline, outcome, duration and tokens, inside its conversation |
 | F32 | Conversations: list, new (⌘N), open, rename, delete, follow-ups after a relaunch | Verified | "What is 12 times 12?", quit, reopen, "what number did you just give me?" → "144". The old single history was imported as "Earlier tasks". One text file per conversation; screenshots never saved |
 | F33 | Remembered preferences listed and editable | Built | The model's `remember` now reaches the app's settings (before, a later settings save could drop it) |
+| F35 | Listens as soon as the overlay opens; clicking it switches to typing | Built | Mic access was verified (log: "permission true", model loaded); this Mac mini has no microphone, so speech itself wasn't spoken in. With no mic it says "no microphone found" instead of hanging |
+| F36 | Speech model bundled in the app | Verified | With no downloaded models, the app loaded `Altitude.app/Contents/Resources/ggml-base.en-q5_1.bin`. Before, a new Mac got "Voice unavailable" |
 | F34 | Main window opens at launch, from the Dock and with ⌘0 | Verified (launch) / Built (Dock, ⌘0) | Before, once closed, the window stayed closed, even across relaunches |
 | F31 | Permission helper | Verified | Opens the System Settings pane with a draggable Altitude tile beside it and offers a relaunch for Screen Recording |
 | F28 | Live status text in the pill | Verified | Status is extracted from the stream before the reply finishes. Spoken status is opt-in (off by default) |
@@ -99,15 +101,24 @@ Run in the installed app with `--run "<instruction>"`, with real input events, a
 | "Close Claude from the Dock" | Right-clicked Claude in the Dock, chose Quit; Claude was no longer running | 2 model calls | 8 s | 4,749 |
 | "Use Still browser and search up pancake recipes" | Opened Still, ⌘L, typed the query, Return; Google results for pancake recipes on screen | 3 model calls | 12 s | 6,935 |
 
+| "Open Calculator and click its buttons to work out 12 times 34" | Opened Calculator, clicked 1 2 × 3 4 =, looked, display 408, answered | 3 model calls | 11 s | 7,088 |
+| "In Calculator, show me which button clears everything and which one gives the answer. Point at them, don't click." | Circled and labeled AC and =, pressed nothing | 2 model calls | 8 s | n/a |
+
+Two bugs these runs exposed, both fixed:
+- The "screen unchanged" check shrank screenshots to 8×8 pixels, so new calculator digits looked like no change and the
+  model gave up ("Calculator isn't responding"). It now hashes every pixel (unit-tested with a 6×9 px change).
+- A reply that clicked could also say "done", so one run reported "should be 408" while the display read 4,080. A reply
+  with clicks, typing, keys, scrolling or opening apps now always gets one look at the result first.
+
 Before the prompt was told to check its work at most once, the first task took 7 model calls and 11,931 tokens
 because the model kept re-verifying that Claude had quit.
 
 ### Automated tests
 
-`swift run altitude-tests`: **41 passed, 0 failed**. They cover the streaming action parser, context compaction,
+`swift run altitude-tests`: **43 passed, 0 failed**. They cover the streaming action parser, context compaction,
 key combos, frame-to-screen mapping, SSE delta parsing for all three wire formats, request bodies (OpenAI image
 detail, Anthropic `cache_control`, Gemini inline data), lenient settings decode, the word-accuracy metric, the
-Whisper hallucination filter, the Claude Code and Codex CLI event parsing, saving and restoring the conversation, and the conversation store (order, crash recovery, delete, import). UI flows were checked by launching the app with `--demo`, which plays a scripted
+Whisper hallucination filter, the Claude Code and Codex CLI event parsing, saving and restoring the conversation, the conversation store (order, crash recovery, delete, import), and the pixel-exact "screen unchanged" check. UI flows were checked by launching the app with `--demo`, which plays a scripted
 session through the real event path, and taking screenshots.
 
 ## Optimizations made

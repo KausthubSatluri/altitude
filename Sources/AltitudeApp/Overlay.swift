@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import AltitudeCore
 import SwiftUI
@@ -49,16 +50,20 @@ final class OverlayController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { panel?.isVisible == true }
 
-    func toggle() { isVisible ? hide() : show() }
+    func toggle() { isVisible ? hide() : show(listen: true) }
 
-    func show() {
+    /// `listen`: opened by you (shortcut, button, Dock), so start voice if that's on. Scripted opens stay quiet.
+    func show(listen: Bool = false) {
         guard let panel else { return }
         model.overlayVisible = true
         reposition(animated: false)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { $0.duration = 0.18; panel.animator().alphaValue = 1 }
-        if model.settings.keepFocus { panel.makeKey(); focusField?() }
+        model.log("overlay: show(listen: \(listen)) autoListen=\(model.settings.autoListen) mic=\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
+        if listen && model.settings.autoListen && !model.voiceMode && AVCaptureDevice.authorizationStatus(for: .audio) != .denied {
+            model.startListening()
+        } else if model.settings.keepFocus { panel.makeKey(); focusField?() }
     }
 
     func hide() {
@@ -68,7 +73,11 @@ final class OverlayController: NSObject, NSWindowDelegate {
         }
     }
 
-    func focusTyping() { panel.makeKey(); focusField?() }
+    /// Clicking the pill or orb: switch from voice to typing.
+    func focusTyping() {
+        if model.voiceMode { model.stopListening() }
+        panel.makeKey(); focusField?()
+    }
 
     /// Top edge sits just under the menu bar; `visibleFrame` already excludes the notch area on MacBooks.
     func reposition(animated: Bool) {
@@ -158,7 +167,8 @@ struct OverlayView: View {
                     .onChanged { _ in controller.drag(to: NSEvent.mouseLocation, began: &dragStart) }
                     .onEnded { _ in dragStart = nil; controller.endDrag() })
                 .onTapGesture { controller.focusTyping() }
-                .help("Drag to a top corner · click to type")
+                // No .help tooltips in the overlay: SwiftUI's tooltip tracking crashed hit-testing views that change while listening.
+                .accessibilityHint("Drag to a top corner. Click to type.")
             if hovering {
                 Button { controller.hide() } label: {
                     Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Palette.secondary)
@@ -175,7 +185,7 @@ struct OverlayView: View {
         HStack(spacing: 8) {
             if model.voiceMode {
                 Button { model.stopListening() } label: { Waveform(level: model.speakingLevel, active: !model.muted) }
-                    .buttonStyle(.plain).help("Stop listening (⌘D)").accessibilityLabel("Stop listening")
+                    .buttonStyle(.plain).accessibilityLabel("Stop listening")
             }
             Group {
                 if typing {
@@ -203,7 +213,7 @@ struct OverlayView: View {
                         .foregroundStyle(model.muted ? Palette.negative : Palette.secondary)
                         .frame(width: 18, height: 18)
                 }
-                .buttonStyle(.plain).help(model.voiceMode ? "Mute / unmute" : "Speak (⌘D)")
+                .buttonStyle(.plain)
                 .accessibilityLabel(model.voiceMode ? (model.muted ? "Unmute" : "Mute") : "Start voice")
             }
             if model.working {
@@ -233,7 +243,6 @@ struct StopButton: View {
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(Motion.quick) { hover = h } }
-        .help("Stop (Esc Esc)")
         .accessibilityLabel("Stop")
     }
 }
