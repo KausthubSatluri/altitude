@@ -316,15 +316,15 @@ struct Replies: View {
             ForEach(Array(model.replies.enumerated()), id: \.offset) { i, r in
                 let last = i == model.replies.count - 1
                 HStack(spacing: 6) {
-                    Text(r)
-                        .font(.system(size: model.replySize))
-                        .foregroundStyle(model.textColor.opacity(last ? 1 : 0.62))
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                    WrapWidth(max: max(380, 26 * model.replySize)) {
+                        Text(r)
+                            .font(.system(size: model.replySize))
+                            .foregroundStyle(model.textColor.opacity(last ? 1 : 0.62))
+                            .multilineTextAlignment(.leading)
+                    }
                         .padding(.horizontal, 0.9 * model.replySize).padding(.vertical, 0.5 * model.replySize)
                         .background(RoundedRectangle(cornerRadius: 1.2 * model.replySize, style: .continuous)
                             .fill(model.labelBackground == .clear ? Color.black.opacity(0.88) : model.labelBackground))
-                        .frame(maxWidth: max(380, 26 * model.replySize))
                         .textSelection(.enabled)
                     if last && model.working { Circle().fill(Color.black.opacity(0.88)).overlay(Circle().strokeBorder(.white.opacity(0.5))).frame(width: 9, height: 9) }
                 }
@@ -332,5 +332,17 @@ struct Replies: View {
         }
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         .animation(Motion.menu, value: model.replySize)
+    }
+}
+
+/// Lays text out at its natural width up to `max`, wrapping beyond it, and reports the wrapped height. The overlay is
+/// `fixedSize`, which measures with no width, so a plain max-width frame measured one line and drew three.
+struct WrapWidth: Layout {
+    var max: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: Swift.min(proposal.width ?? max, max), height: nil)) ?? .zero
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }

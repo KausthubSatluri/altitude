@@ -10,6 +10,9 @@ public final class InputDriver: @unchecked Sendable {
     public var speed: ActionSpeed = .balanced
     public var dryRun = false
     public var onCursor: (@Sendable (CGPoint, Gesture) -> Void)?
+    /// Keystrokes go to this app when set (see `keyboardTarget`), else to whatever has keyboard focus.
+    public var keyTarget: pid_t?
+    private func postKey(_ e: CGEvent) { if let p = keyTarget { e.postToPid(p) } else { e.post(tap: .cghidEventTap) } }
     private var agentPoint: CGPoint?
 
     public init() {}
@@ -62,12 +65,19 @@ public final class InputDriver: @unchecked Sendable {
     public func drag(_ a: CGPoint, _ b: CGPoint) async {
         await move(to: a)
         post(.leftMouseDown, a, .left, clickState: 1)
-        let steps = 20
+        // Drag-and-drop (Finder, Mail, file uploads) needs a held press before moving and a hover over the target
+        // before release; sliders and selections don't mind the extra 0.4 s.
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        let steps = 24
         for i in 1...steps {
             let q = CGPoint(x: a.x + (b.x - a.x) * Double(i) / Double(steps), y: a.y + (b.y - a.y) * Double(i) / Double(steps))
             post(.leftMouseDragged, q, .left)
             onCursor?(q, .drag)
             try? await Task.sleep(nanoseconds: 12_000_000)
+        }
+        for d in [2.0, -2.0, 0] {   // a small wiggle over the target so it highlights and accepts the drop
+            post(.leftMouseDragged, CGPoint(x: b.x + d, y: b.y), .left)
+            try? await Task.sleep(nanoseconds: 60_000_000)
         }
         post(.leftMouseUp, b, .left, clickState: 1)
         agentPoint = b
@@ -99,7 +109,7 @@ public final class InputDriver: @unchecked Sendable {
         guard let (code, flags) = Self.parseCombo(combo), !dryRun else { return }
         func send(_ down: Bool) {
             guard let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return }
-            e.flags = flags; e.post(tap: .cghidEventTap)
+            e.flags = flags; postKey(e)
         }
         send(true)
         // Games read key state; resend repeats like a real held key.
@@ -107,10 +117,34 @@ public final class InputDriver: @unchecked Sendable {
         while Date() < end, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 50_000_000)
             if let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) {
-                e.flags = flags; e.setIntegerValueField(.keyboardEventAutorepeat, value: 1); e.post(tap: .cghidEventTap)
+                e.flags = flags; e.setIntegerValueField(.keyboardEventAutorepeat, value: 1); postKey(e)
             }
         }
         send(false)
+    }
+
+    /// The app keystrokes are for. They're posted to it directly: Altitude's overlay can stay the key window (so you
+    /// can type to it) while another app is in front, and system-wide keys would land in the overlay's field.
+    @MainActor public static func keyboardTarget() async -> pid_t? {
+        if let f = NSWorkspace.shared.frontmostApplication, f.processIdentifier != getpid() { return f.processIdentifier }
+        // Altitude itself is in front (just launched, or you typed into its window): hand over to the app on top.
+        guard let target = appInFront() else { return nil }
+        let pid = target.processIdentifier
+        target.activate()
+        for _ in 0..<20 where !target.isActive { try? await Task.sleep(nanoseconds: 25_000_000) }
+        try? await Task.sleep(nanoseconds: 150_000_000)   // its window becomes key a moment after the app turns active
+        return pid
+    }
+
+    /// The app you're working in: the frontmost one, or when that's Altitude, the owner of the top window.
+    static func appInFront() -> NSRunningApplication? {
+        let me = getpid()
+        if let f = NSWorkspace.shared.frontmostApplication, f.processIdentifier != me { return f }
+        let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return wins.lazy.compactMap { w -> NSRunningApplication? in
+            guard (w[kCGWindowLayer as String] as? Int) == 0, let p = w[kCGWindowOwnerPID as String] as? pid_t, p != me else { return nil }
+            return NSRunningApplication(processIdentifier: p)
+        }.first
     }
 
     /// Moves and resizes an app's front window (global top-left coordinates) through Accessibility.
@@ -159,7 +193,8 @@ public final class InputDriver: @unchecked Sendable {
             for down in [true, false] {
                 guard let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
                 e.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
-                e.post(tap: .cghidEventTap)
+                e.flags = []   // a fresh event can inherit modifiers from the last combo (cmd+end), turning letters into shortcuts
+                postKey(e)
             }
             if speed.keyDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(speed.keyDelay * 1e9)) }
         }
@@ -172,7 +207,7 @@ public final class InputDriver: @unchecked Sendable {
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
             e.flags = flags
-            e.post(tap: .cghidEventTap)
+            postKey(e)
         }
     }
 
@@ -207,16 +242,32 @@ public final class InputDriver: @unchecked Sendable {
         return m
     }()
 
+    private var lastPosted: CGPoint?
     private func post(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, clickState: Int = 0) {
         guard !dryRun, let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return }
         if clickState > 0 { e.setIntegerValueField(.mouseEventClickState, value: Int64(clickState)) }
+        // Real mice report how far they moved; drag-and-drop (Finder) only starts a drag session from those deltas.
+        if let last = lastPosted {
+            e.setIntegerValueField(.mouseEventDeltaX, value: Int64((p.x - last.x).rounded()))
+            e.setIntegerValueField(.mouseEventDeltaY, value: Int64((p.y - last.y).rounded()))
+        }
+        lastPosted = p
         e.post(tap: .cghidEventTap)
     }
 
     /// Opens an app by name ("Safari", "Notes") or a URL.
     @discardableResult
     public static func open(_ target: String) -> Bool {
-        if let url = URL(string: target), url.scheme != nil, NSWorkspace.shared.open(url) { return true }
+        if let url = URL(string: target), url.scheme != nil {
+            // A web link opens in the browser you're using, not necessarily the default one.
+            let ws = NSWorkspace.shared
+            if let app = appInFront()?.bundleURL,
+               ["http", "https"].contains(url.scheme?.lowercased() ?? ""), ws.urlsForApplications(toOpen: url).contains(app) {
+                ws.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+                return true
+            }
+            if ws.open(url) { return true }
+        }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         p.arguments = ["-a", target]

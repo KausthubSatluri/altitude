@@ -1,17 +1,20 @@
 # Altitude
 
+```sh
+brew install --cask carbongotfound/tap/altitude
+```
+
 Altitude is an open-source, local-first computer-use assistant for macOS. Press **⌥Space**, say or type what you
 want ("make the title bold", "where do I turn on dark mode?"), and Altitude sees your screen, moves its own cursor,
 clicks, types, and draws arrows and checklists over your apps. It is a native, double-clickable Mac app with its own
 window, icon and menus.
 
-<p align="center">
-  <img src="docs/media/altitude-calculator.gif" width="49%" alt="Altitude opens Calculator, clicks 1 2 × 3 4 =, checks the display shows 408 and reports it">
-  <img src="docs/media/altitude-guide.gif" width="49%" alt="Asked which buttons clear and answer, Altitude circles and labels AC and = in Calculator without clicking">
-</p>
-<p align="center"><sub>Left: "Open Calculator and click its buttons to work out 12 times 34". Right: "Show me which button clears
-everything and which one gives the answer. Point at them, don't click." Real, unedited runs with the Claude Code CLI
-(haiku), trimmed and cropped.</sub></p>
+[![Altitude fills in an expense form from a receipt: merchant, date, amount, category, then submits it](docs/media/altitude-demo.gif)](docs/media/altitude-demo.mp4)
+
+<sub>**[Watch the 3-minute demo](docs/media/altitude-demo.mp4)**: it fills a form from a receipt, replies to an email,
+finds a setting, compares two product pages, tidies a folder, arranges windows and pulls facts from an article. These are
+real, unedited runs with the Claude Code CLI (haiku) in real time. The spoken requests use a synthetic voice. The GIF
+above is the first clip at 2× speed.</sub>
 
 It works with any model:
 - **Your coding-agent subscription:** the Claude Code CLI (the default) or the Codex CLI. No API key needed.
@@ -33,6 +36,9 @@ Licensed under Apache-2.0. This is an independent project and is not affiliated 
 1. Download `Altitude.dmg` from [Releases](https://github.com/carbongotfound/altitude/releases/latest).
 2. Open it and drag **Altitude** into **Applications**.
 3. Open Altitude from Applications.
+
+Or with [Homebrew](https://brew.sh): `brew install --cask carbongotfound/tap/altitude`, and later
+`brew upgrade --cask altitude`. The first-launch step below still applies.
 
 ### "Apple could not verify Altitude" (first launch only)
 

@@ -20,6 +20,7 @@ struct HomeView: View {
                 }
             }
             Composer(placeholder: "What should Altitude do?") { text in
+                NSApp.keyWindow?.orderOut(nil)   // get out of the way of the apps it's about to use
                 OverlayController.shared.show()
                 model.send(text)
             }

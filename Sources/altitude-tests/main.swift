@@ -9,6 +9,27 @@ if CommandLine.arguments.dropFirst().first == "bench" {
     exit(0)
 }
 
+// `altitude-tests say <out.wav> <voice> <text>`: Kokoro to a WAV file (demo-video voice-overs).
+if CommandLine.arguments.dropFirst().first == "say", CommandLine.arguments.count >= 5 {
+    let a = CommandLine.arguments
+    let k = try Kokoro()
+    let samples = k.synthesize(a[4...].joined(separator: " "), voice: Int32(a[3]) ?? 0, speed: 1.0)
+    try writeWAV(samples, rate: k.sampleRate, to: a[2])
+    exit(samples.isEmpty ? 1 : 0)
+}
+
+/// 16-bit mono PCM WAV.
+func writeWAV(_ s: [Float], rate: Int, to path: String) throws {
+    var d = Data()
+    func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+    func u16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+    d.append(contentsOf: Array("RIFF".utf8)); u32(UInt32(36 + s.count * 2)); d.append(contentsOf: Array("WAVEfmt ".utf8))
+    u32(16); u16(1); u16(1); u32(UInt32(rate)); u32(UInt32(rate * 2)); u16(2); u16(16)
+    d.append(contentsOf: Array("data".utf8)); u32(UInt32(s.count * 2))
+    for x in s { u16(UInt16(bitPattern: Int16(max(-1, min(1, x)) * 32767))) }
+    try d.write(to: URL(fileURLWithPath: path))
+}
+
 var failures = 0, passed = 0
 func check(_ cond: @autoclosure () -> Bool, _ name: String, file: String = #file, line: Int = #line) {
     if cond() { passed += 1 } else { failures += 1; print("FAIL \(name) (\(file.split(separator: "/").last!):\(line))") }

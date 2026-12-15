@@ -78,7 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if args.contains("--hide-others") { NSApp.hideOtherApplications(nil); self.hidOthers = true }
             if let i = args.firstIndex(of: "--run"), i + 1 < args.count {
                 OverlayController.shared.show()
-                AppModel.shared.send(args[i + 1])
+                // `--delay N`: show "Listening" for N seconds first (demo recordings with a voice-over of the request).
+                let delay = args.firstIndex(of: "--delay").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil } ?? 0
+                if delay > 0 { AppModel.shared.status = "Listening" }
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { AppModel.shared.send(args[i + 1]) }
             }
             if args.contains(where: { ["--run", "--overlay", "--demo"].contains($0) }) {   // scripted: overlay only, no main window
                 DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.hasPrefix("home") == true }.forEach { $0.orderOut(nil) } }

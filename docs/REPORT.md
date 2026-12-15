@@ -15,7 +15,7 @@ clicks and keystrokes on this Mac, driven by the Claude Code CLI as the model.
 |---|---|
 | Native double-clickable `Altitude.app` (own window, icon, app menu, Dock menu) | Verified: launched from `~/Applications`, window and overlay captured |
 | Universal binary (arm64 + x86_64), minimum macOS 14.0 | Verified with `lipo` and `vtool` (minos 14.0 on both slices). The x86_64 slice was not run because Rosetta is off here |
-| `dist/Altitude.dmg` (36 MB), `dist/Altitude.zip` (31 MB) | Verified |
+| `dist/Altitude.dmg` (about 87 MB), `dist/Altitude.zip` (about 81 MB), mostly the bundled speech model and ONNX runtime | Verified |
 | Installed to `~/Applications/Altitude.app` | Verified |
 | The separate `altitude` command-line tool | Removed on request. The CLIs Altitude supports are the Claude Code and Codex CLIs, as model providers |
 | Apache-2.0 license, no OpenAI names or assets in the app | Done |
@@ -111,7 +111,28 @@ window bounds. Details per feature in docs/VIDEO-LEARNINGS.md.
 | S8 | Several standing tasks in one session | Built | Steering (F10) feeds new instructions into the running loop; one session keeps its context. Not stress-tested with parallel games |
 | S9 | Act on a second display | Not built | Capture is main-display only; this Mac has one display, so it couldn't be verified either |
 
-CAPTCHA solving is in the video and deliberately not replicated.
+### Demo video (docs/media/altitude-demo.mp4)
+
+Seven real tasks were recorded on this Mac in the installed app, and each clip is one real run in real time. The raw
+clips, with their voice tracks and caption text, are in `launch/clips/`, and `INDEX.md` there describes each one.
+Making them exposed five bugs, all fixed and re-verified in the clip that found them:
+
+- **Typed text went to Altitude's own field.** The overlay stays the key window so you can type to it, so
+  system-wide keystrokes landed there and not in the page. Keystrokes are now posted straight to the app in front,
+  or, when Altitude itself is in front, to the app whose window is on top, which is activated first. Clips 01 and 02.
+- **Letters became shortcuts.** A fresh key event inherited ⌘ from the previous combo (`cmd+end`), so typing a reply
+  opened the Fonts panel. Typed text now always carries no modifiers. Clip 02.
+- **Finder ignored drags.** Drags now report mouse movement, hold briefly before moving and hover before release.
+  Moving files also got a keyboard hint (⌘C, then ⌥⌘V). The final clip used New Folder with Selection. Clip 04.
+- **Web links opened in the default browser.** They now open in the browser you're using. One take had opened another
+  browser whose bookmarks bar showed personal data; it was discarded. Clip 05.
+- **A reply cut off at the length limit showed as raw JSON and ended the task.** It now counts as unfinished: the
+  actions that already ran are checked in the next step.
+
+Also new: after a task that changed something, the model says in one sentence what it did. There is also a
+`handoff` action: when a step needs you (signing in, a code sent to your phone, a human-verification check, or
+something it tried twice without success), the overlay shows "Need a hand here" with Continue and Cancel, and the task
+goes on after you press Continue.
 
 ### End-to-end with the Claude Code CLI
 

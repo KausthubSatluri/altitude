@@ -6,3 +6,4 @@ dist/
 .swiftpm/
 BRIEF.md
 docs/skydive-transcript.md
+launch/

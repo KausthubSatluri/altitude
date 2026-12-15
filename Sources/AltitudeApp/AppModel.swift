@@ -221,7 +221,7 @@ final class AppModel: ObservableObject {
             (1.9, .annotate(Annotation(id: 9002, kind: .arrow, points: [CGPoint(x: 700, y: 380), CGPoint(x: 860, y: 520)]))),
             (2.2, .annotate(Annotation(id: 9003, kind: .circle, points: [CGPoint(x: 920, y: 560)], radius: 60))),
             (2.5, .annotate(Annotation(id: 9004, kind: .checklist, points: [CGPoint(x: 1240, y: 300)], items: ["Open Keynote", "Add title slide", "Export as PDF"]))),
-            (2.8, .check(0)), (3.4, .check(1)), (3.6, .say("Title added. Exporting the PDF next.")),
+            (2.8, .check(0)), (3.4, .check(1)), (3.6, .say("Your title slide is in, with the deck name and today's date. Exporting the PDF to your Desktop next, then I'll open it for you.")), (4.4, .working(false)),
         ]
         for (t, e) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.handle(e) } }
         for (t, p) in [(2.9, CGPoint(x: 980, y: 600)), (3.1, CGPoint(x: 1010, y: 640))] {

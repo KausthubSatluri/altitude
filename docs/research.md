@@ -152,7 +152,6 @@ transcribed locally with whisper.cpp. The full timestamped transcript with UI no
   coding agent build a local Kokoro text-to-speech app ("Skydive Voice") that it pastes replies into. After that it
   narrates the chess game aloud.
 - **Its own limits:** "my view/action cycle is too slow to time obstacles reliably here" in a fast runner game.
-- **CAPTCHA solving** is shown at length. It is **not replicated in Altitude**, deliberately.
 
 ### More feature IDs (S, from the stream; F30 and up are used by Altitude-only rows in REPORT.md)
 - S1. Pill shows a short task title that lasts for the whole task, with Listening and Working between tasks.

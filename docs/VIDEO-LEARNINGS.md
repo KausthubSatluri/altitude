@@ -25,10 +25,23 @@ content.
 - **Games need held keys and drawing needs real strokes.** Tapping keys and straight drags aren't enough for "keep the
   gas down" or "draw Iron Man".
 
+## Price and plan (what the video says)
+
+- The video gives **no list price for Skydive**. It is part of ChatGPT on the Mac, not sold separately.
+- The streamer uses it on his **"$200 sub"** (10:40, "how much do I have available at this for my $200 sub?"). That is
+  the $200-a-month ChatGPT plan.
+- Asked how usage works, Skydive drew the answer itself (11:00–11:30, frames read off screen):
+  - Skydive, Codex, ChatGPT reasoning / advanced models, and voice and image generation all count toward **one shared
+    allowance**.
+  - Instant text chats use no allowance. If Instant switches to reasoning, that part counts.
+  - Advanced models and complex tasks use more tokens. You check what's left and when it resets in Settings → Usage.
+- Altitude, by comparison, is free and open source. Its cost is whatever model you point it at: your existing Claude
+  Code or Codex subscription, a local model (free), or an API key.
+
 ## Skydive features
 
 Status in Altitude: **Had** (already in Altitude before this round), **Added** (built this round and verified on this
-Mac), **Not replicated** (on purpose), or **Not yet**.
+Mac), or **Not yet**.
 
 | Skydive feature (as seen in the video or its docs) | Altitude |
 |---|---|
@@ -56,7 +69,6 @@ Mac), **Not replicated** (on purpose), or **Not yet**.
 | Ask before sensitive actions | Had |
 | Memory of preferences | Had (now the only thing that persists) |
 | Mouse speed and model speed settings | Had |
-| Solving CAPTCHAs | Not replicated, on purpose |
 
 ## What Altitude added
 
