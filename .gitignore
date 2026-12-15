@@ -1,0 +1,7 @@
+.build/
+vendor/
+dist/
+*.xcodeproj
+.DS_Store
+.swiftpm/
+BRIEF.md

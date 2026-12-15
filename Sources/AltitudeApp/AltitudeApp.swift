@@ -1,0 +1,163 @@
+import AppKit
+import AltitudeCore
+import Carbon.HIToolbox
+import SwiftUI
+
+@main
+struct AltitudeApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @StateObject private var model = AppModel.shared
+
+    init() {
+        // `--render-logo <out.png> <pixels>`: the build script renders the app icon with the app's own logo code.
+        let a = CommandLine.arguments
+        if let i = a.firstIndex(of: "--render-logo"), i + 2 < a.count, let px = Int(a[i + 2]) {
+            exit(AltitudeLogo.writePNG(a[i + 1], pixels: px) ? 0 : 1)
+        }
+    }
+
+    var body: some Scene {
+        Window("Altitude", id: "home") {
+            HomeView().environmentObject(model)
+                .frame(minWidth: 760, minHeight: 520)
+        }
+        .defaultSize(width: 980, height: 660)
+        .windowStyle(.hiddenTitleBar)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Altitude") { NSApp.orderFrontStandardAboutPanel(options: [.applicationIcon: NSApp.applicationIconImage as Any]) }
+            }
+            WindowCommands(model: model)
+            CommandMenu("Session") {
+                Button("Open Altitude  (\(HotKey.describe(model.settings.hotkey)))") { OverlayController.shared.toggle() }
+                Button("Type to Altitude") { OverlayController.shared.show(); OverlayController.shared.focusTyping() }.keyboardShortcut("l", modifiers: .command)
+                Button(model.voiceMode ? "Switch to Typing" : "Switch to Voice") { model.toggleVoice() }.keyboardShortcut("d", modifiers: .command)
+                Button("Stop Task") { model.stop() }.keyboardShortcut(".", modifiers: .command)
+                Divider()
+                Button("Clear Drawings") { model.clearDrawings() }.keyboardShortcut("k", modifiers: [.command, .shift])
+            }
+            CommandGroup(replacing: .help) {
+                Button("Altitude Help") { NSWorkspace.shared.open(URL(string: "https://github.com/carbongotfound/altitude#readme")!) }
+                Button("Send Feedback…") { AppDelegate.sendFeedback() }
+            }
+        }
+        Settings {
+            SettingsView().environmentObject(model)
+        }
+    }
+}
+
+/// File › New Conversation (⌘N) and Window › Altitude (⌘0). Also hands `openWindow` to the model, which AppKit code can't reach.
+struct WindowCommands: Commands {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        let _ = model.openHome = { [openWindow] in openWindow(id: "home") }
+        CommandGroup(replacing: .newItem) {
+            Button("New Conversation") { model.newConversation(); model.showHome() }.keyboardShortcut("n", modifiers: .command)
+        }
+        CommandGroup(before: .windowList) {
+            Button("Altitude") { model.showHome() }.keyboardShortcut("0", modifiers: .command)
+            Divider()
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let start = ProcessInfo.processInfo.environment["ALTITUDE_LAUNCH_T0"].flatMap(Double.init)
+        MainActor.assumeIsolated {
+            OverlayController.shared.setUp()
+            AnnotationController.shared.setUp()
+            AppModel.shared.registerHotKey()
+            if CommandLine.arguments.contains("--overlay") { OverlayController.shared.show() }
+            if CommandLine.arguments.contains("--demo") { OverlayController.shared.show(); AppModel.shared.demo() }
+            // `--run "instruction"`: open the overlay and start a task (scripting and end-to-end tests).
+            let args = CommandLine.arguments
+            if let i = args.firstIndex(of: "--run"), i + 1 < args.count { OverlayController.shared.show(); AppModel.shared.send(args[i + 1]) }
+            // A plain launch always shows the window, even if it was closed when Altitude last quit.
+            if !args.contains(where: { ["--run", "--overlay", "--demo"].contains($0) }) { AppModel.shared.showHome() }
+        }
+        if let start {   // startup benchmark hook: time from exec to a ready UI
+            DispatchQueue.main.async {
+                let ms = (Date().timeIntervalSince1970 - start) * 1000
+                try? String(format: "%.0f", ms).write(toFile: NSTemporaryDirectory() + "altitude-startup-ms", atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // Dock click: bring back the main window like any app. (`flag` is useless here: the overlay windows always count.)
+        MainActor.assumeIsolated { AppModel.shared.showHome() }
+        return false
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let m = NSMenu()
+        m.addItem(withTitle: "Open Altitude", action: #selector(openOverlay), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Send Feedback", action: #selector(feedback), keyEquivalent: "").target = self
+        return m
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        CLIModel.Pool.shared.drain()
+    }
+
+    @objc func openOverlay() { MainActor.assumeIsolated { OverlayController.shared.show() } }
+    @objc func feedback() { Self.sendFeedback() }
+    static func sendFeedback() { NSWorkspace.shared.open(URL(string: "https://github.com/carbongotfound/altitude/issues/new")!) }
+}
+
+/// Global shortcut through Carbon's RegisterEventHotKey: needs no Accessibility permission.
+final class HotKey {
+    private var ref: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    private let action: () -> Void
+
+    init?(keyCode: UInt32, modifiers: UInt32, action: @escaping () -> Void) {
+        self.action = action
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, ctx in
+            guard let ctx else { return noErr }
+            Unmanaged<HotKey>.fromOpaque(ctx).takeUnretainedValue().action()
+            return noErr
+        }, 1, &spec, me, &handler)
+        let id = EventHotKeyID(signature: OSType(0x414C5444), id: 1)  // 'ALTD'
+        guard RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr else { return nil }
+    }
+    deinit {
+        if let ref { UnregisterEventHotKey(ref) }
+        if let handler { RemoveEventHandler(handler) }
+    }
+
+    static func describe(_ h: Hotkey) -> String {
+        var s = ""
+        if h.modifiers & UInt32(controlKey) != 0 { s += "⌃" }
+        if h.modifiers & UInt32(optionKey) != 0 { s += "⌥" }
+        if h.modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
+        if h.modifiers & UInt32(cmdKey) != 0 { s += "⌘" }
+        let names: [UInt32: String] = [49: "Space", 36: "Return", 48: "Tab", 53: "Esc", 122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6"]
+        if let n = names[h.keyCode] { return s + n }
+        // Letters/digits: ask the current keyboard layout what this key types.
+        let src = TISCopyCurrentKeyboardLayoutInputSource().takeRetainedValue()
+        guard let data = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData) else { return s + "Key \(h.keyCode)" }
+        let layout = unsafeBitCast(data, to: CFData.self)
+        var dead: UInt32 = 0; var len = 0; var chars = [UniChar](repeating: 0, count: 4)
+        UCKeyTranslate(CFDataGetBytePtr(layout).withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { $0 }, UInt16(h.keyCode),
+                       UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &len, &chars)
+        return s + String(utf16CodeUnits: chars, count: len).uppercased()
+    }
+
+    /// NSEvent modifier flags → Carbon modifier mask.
+    static func carbonModifiers(_ f: NSEvent.ModifierFlags) -> UInt32 {
+        var m: UInt32 = 0
+        if f.contains(.control) { m |= UInt32(controlKey) }
+        if f.contains(.option) { m |= UInt32(optionKey) }
+        if f.contains(.shift) { m |= UInt32(shiftKey) }
+        if f.contains(.command) { m |= UInt32(cmdKey) }
+        return m
+    }
+}

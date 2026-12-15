@@ -1,0 +1,4 @@
+module CSherpa [system] {
+  header "../../vendor/sherpa/include/c-api.h"
+  export *
+}
