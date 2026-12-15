@@ -1,7 +1,7 @@
 # Altitude
 
 ```sh
-brew install --cask carbongotfound/tap/altitude
+brew tap carbongotfound/tap && brew trust --cask carbongotfound/tap/altitude && brew install --cask carbongotfound/tap/altitude
 ```
 
 Altitude is an open-source, local-first computer-use assistant for macOS. Press **⌥Space**, say or type what you
@@ -37,8 +37,9 @@ Licensed under Apache-2.0. This is an independent project and is not affiliated 
 2. Open it and drag **Altitude** into **Applications**.
 3. Open Altitude from Applications.
 
-Or with [Homebrew](https://brew.sh): `brew install --cask carbongotfound/tap/altitude`, and later
-`brew upgrade --cask altitude`. The first-launch step below still applies.
+Or with [Homebrew](https://brew.sh), using the command at the top of this page. Homebrew 7 and later loads casks from
+other taps only after `brew trust`; on older versions, leave that step out. Update with `brew upgrade --cask altitude`.
+The first-launch step below still applies.
 
 ### "Apple could not verify Altitude" (first launch only)
 

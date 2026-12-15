@@ -17,6 +17,8 @@ clicks and keystrokes on this Mac, driven by the Claude Code CLI as the model.
 | Universal binary (arm64 + x86_64), minimum macOS 14.0 | Verified with `lipo` and `vtool` (minos 14.0 on both slices). The x86_64 slice was not run because Rosetta is off here |
 | `dist/Altitude.dmg` (about 87 MB), `dist/Altitude.zip` (about 81 MB), mostly the bundled speech model and ONNX runtime | Verified |
 | Installed to `~/Applications/Altitude.app` | Verified |
+| GitHub release v1.0.0 "Altitude 1.0" with the dmg and zip (older releases and tags removed) | Verified: GitHub's SHA-256 digests match the local files. The app reports version 1.0 |
+| Homebrew cask in `carbongotfound/homebrew-tap` | Verified: tapped and trusted, then installed into a scratch folder. Homebrew checked the release dmg's SHA-256, and the installed app is 1.0 with a valid signature. The test install was then removed |
 | The separate `altitude` command-line tool | Removed on request. The CLIs Altitude supports are the Claude Code and Codex CLIs, as model providers |
 | Apache-2.0 license, no OpenAI names or assets in the app | Done |
 | Original logo, also used as the app icon (comparison in docs/research.md) | Done |
