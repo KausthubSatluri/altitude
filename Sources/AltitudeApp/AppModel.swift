@@ -201,13 +201,17 @@ final class AppModel: ObservableObject {
                         self.log("voice: speech model loaded from \(Whisper.modelURL(use.id).path)")
                     }
                     let l = self.listener ?? Listener(whisper: self.whisper!)
+                    // Local SkyDive: live on-device transcription (Apple) when available and not turned off in Settings.
+                    if UserDefaults.standard.object(forKey: "appleSpeech") as? Bool ?? true {
+                        if l.live == nil { l.live = await AppleSpeech.make() }
+                    } else { l.live = nil }
                     l.onText = { t in Task { @MainActor in self.hear(t, final: true); self.send(t) } }
                     l.onPartial = { t in Task { @MainActor in self.hear(t, final: false) } }
                     l.onLevel = { v in Task { @MainActor in self.speakingLevel = v } }
                     l.onSpeaking = { s in Task { @MainActor in withAnimation(Motion.quick) { self.userSpeaking = s } } }
                     if let recording { try self.play(recording, into: l) } else { try l.start() }
                     self.listener = l
-                    self.log("voice: listening with \(use.id)")
+                    self.log("voice: listening with \(l.live != nil ? "Apple live speech (Whisper \(use.id) as fallback)" : use.id)")
                     withAnimation(Motion.quick) { self.voiceMode = true; self.muted = false; if !self.working { self.status = "Listening" } }
                 } catch { self.show(reply: "Voice unavailable: \(error.localizedDescription)") }
             }

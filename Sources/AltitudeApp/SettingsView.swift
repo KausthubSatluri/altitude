@@ -149,10 +149,20 @@ struct ModelsSettings: View {
 
 struct VoiceSettings: View {
     @EnvironmentObject var model: AppModel
+    @AppStorage("appleSpeech") private var appleSpeech = true
     private let recommended = WhisperModel.recommended()
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Live transcription with Apple speech", isOn: $appleSpeech)
+                    .onChange(of: appleSpeech) { _, _ in model.releaseVoice() }
+            } header: {
+                Text("Speed")
+            } footer: {
+                Text("Transcribes on this Mac while you talk, so Altitude can act about a second sooner. Needs macOS 26 and the English dictation model. Whisper below is used when this is off or unavailable.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section {
                 ForEach(WhisperModel.all) { m in SpeechModelRow(m: m, recommended: m == recommended) }
                 let use = WhisperModel.resolve(model.settings.sttModel)

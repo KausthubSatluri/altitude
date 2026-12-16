@@ -162,7 +162,10 @@ public final class Listener: @unchecked Sendable {
     public var onLevel: (@Sendable (Float) -> Void)?
     public var onSpeaking: (@Sendable (Bool) -> Void)?
     public private(set) var muted = false
-    public static let defaultSilence = 1.6
+    /// Local SkyDive: 0.8 s (was 1.6 s). Words that trail off still get `trailingExtra` more, so a mid-sentence
+    /// "and"/"um" pause doesn't cut you off.
+    public static let defaultSilence = 0.8
+    public static let trailingExtra = 0.7
     public var silence = Listener.defaultSilence
     public static let maxTurn = 16000 * 90   // samples: a safety cap, far past any spoken instruction
 
@@ -182,8 +185,8 @@ public final class Listener: @unchecked Sendable {
     private var noiseFloor: Float = 0.004
     public private(set) var running = false
 
-    /// Seconds of quiet that end a turn. Words that trail off ("and", "um", a comma) get an extra second.
-    public static func endOfTurn(after draft: String, base: Double) -> Double { unfinished(draft) ? base + 1.0 : base }
+    /// Seconds of quiet that end a turn. Words that trail off ("and", "um", a comma) get `trailingExtra` more.
+    public static func endOfTurn(after draft: String, base: Double) -> Double { unfinished(draft) ? base + trailingExtra : base }
 
     static let trailing: Set<String> = ["um", "uh", "er", "erm", "hmm", "like", "and", "or", "but", "so", "then", "to", "the", "a", "an",
                                         "of", "with", "for", "in", "on", "at", "my", "your", "is", "because", "that", "which", "also",
@@ -193,6 +196,21 @@ public final class Listener: @unchecked Sendable {
         if t.hasSuffix(",") || t.hasSuffix("...") || t.hasSuffix("…") || t.hasSuffix("-") { return true }
         let last = t.split(whereSeparator: { !$0.isLetter && $0 != "'" }).last.map(String.init) ?? ""
         return trailing.contains(last)
+    }
+
+    /// Local SkyDive: Apple's on-device recognizer, fed while you talk (see AppleSpeech.swift). When set, it
+    /// provides the live and final text; Whisper is only the fallback if it returns nothing.
+    public var live: LiveTranscriber? {
+        didSet {
+            live?.onPartial = { [weak self] t in
+                guard let self else { return }
+                self.queue.async {
+                    guard self.speaking else { return }
+                    self.lastDraft = t
+                    self.onPartial?(t)
+                }
+            }
+        }
     }
 
     public init(whisper: Whisper) { self.whisper = whisper }
@@ -234,14 +252,16 @@ public final class Listener: @unchecked Sendable {
     /// Throws away what you've said this turn (Esc): nothing is sent.
     public func discard() { queue.async { if self.speaking { self.reset(); self.onSpeaking?(false) } } }
 
-    private func reset() { segment = []; speaking = false; quietSamples = 0; partialAt = 0; lastDraft = ""; utterance += 1 }
+    private func reset() { segment = []; speaking = false; quietSamples = 0; partialAt = 0; lastDraft = ""; utterance += 1; live?.cancel() }
 
     private func endTurn() {
         let audio = segment
+        // Apple's recognizer has been transcribing all along: collecting its text takes ~0.1 s.
+        var text = live?.finish(timeout: 1.5) ?? ""
         reset()
         onSpeaking?(false)
         guard audio.count > 16000 * 3 / 10 else { return }
-        let text = whisper.transcribe(audio)
+        if text.isEmpty { text = whisper.transcribe(audio) }   // no live recognizer, or it heard nothing
         if !text.isEmpty { onText?(text) }
     }
 
@@ -265,7 +285,10 @@ public final class Listener: @unchecked Sendable {
         onLevel?(min(1, rms * 12))
         let threshold = max(0.012, noiseFloor * 3.5)
         if rms > threshold {
-            if !speaking { speaking = true; onSpeaking?(true) }
+            if !speaking {
+                speaking = true; onSpeaking?(true)
+                live?.begin(); live?.append(segment)   // segment holds the ~0.25 s pre-roll
+            }
             quietSamples = 0
         } else {
             noiseFloor = noiseFloor * 0.97 + rms * 0.03
@@ -273,9 +296,10 @@ public final class Listener: @unchecked Sendable {
         }
         if speaking {
             segment += samples
+            live?.append(samples)
             if Double(quietSamples) / 16000 >= Self.endOfTurn(after: lastDraft, base: silence) || segment.count > Self.maxTurn { endTurn() }
             // First draft after 1.2 s: shorter clips make Whisper repeat itself ("open my, open my").
-            else if !partialBusy, segment.count >= 19200, segment.count - partialAt >= 16000 * 7 / 10 {
+            else if live == nil, !partialBusy, segment.count >= 19200, segment.count - partialAt >= 16000 * 7 / 10 {
                 // Live transcript: re-read the turn so far off the capture queue; a stale result is dropped. It also
                 // tells the end-of-turn check whether your words so far trail off.
                 partialBusy = true; partialAt = segment.count

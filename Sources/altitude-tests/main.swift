@@ -47,6 +47,15 @@ func readWAV(_ path: String) throws -> [Float] {
 func hear() throws {
     let a = CommandLine.arguments
     let l = Listener(whisper: try Whisper(model: Whisper.modelURL(a[2])))
+    // ALTITUDE_LIVE=1: use Apple's live on-device recognizer, as the app does by default.
+    if ProcessInfo.processInfo.environment["ALTITUDE_LIVE"] == "1" {
+        final class Box: @unchecked Sendable { var t: LiveTranscriber? }
+        let box = Box(), ready = DispatchSemaphore(value: 0)
+        Task { box.t = await AppleSpeech.make(); ready.signal() }
+        ready.wait()
+        l.live = box.t
+        print(box.t == nil ? "(Apple live speech unavailable: Whisper only)" : "(Apple live speech on; Whisper is the fallback)")
+    }
     var audio: [Float] = []
     for item in a[3...] {
         if item.hasPrefix("pause:") { audio += [Float](repeating: 0, count: Int((Double(item.dropFirst(6)) ?? 1) * 16000)) }
@@ -189,10 +198,10 @@ check(Bench.wordAccuracy("open safari now", "open safari") < 1, "word accuracy d
 
 // End of turn: generous, and longer when the words so far trail off. Nothing acts on a pause mid-sentence.
 check(Listener.endOfTurn(after: "Open Safari.", base: 1.6) == 1.6, "a finished sentence ends after the base pause")
-check(Listener.endOfTurn(after: "Open Safari and", base: 1.6) > 2.5, "a trailing 'and' waits longer")
+check(Listener.endOfTurn(after: "Open Safari and", base: 0.8) >= 1.4, "a trailing 'and' waits longer")
 check(Listener.unfinished("Open Safari, um") && Listener.unfinished("search for,") && Listener.unfinished("open the..."), "fillers, commas and ellipses are unfinished")
 check(!Listener.unfinished("Search for pancake recipes.") && !Listener.unfinished(""), "a complete request is finished")
-check(Listener.defaultSilence >= 1.5, "default end-of-turn pause is at least 1.5 s")
+check(Listener.defaultSilence >= 0.6 && Listener.defaultSilence <= 1.0, "default end-of-turn pause is short (0.6-1.0 s) but not hair-trigger")
 
 check(Whisper.collapseRepeats("Open calculator. No weight. No weight. No weight.") == "Open calculator. No weight.", "looping drafts collapse")
 check(Whisper.collapseRepeats("Open Safari and... Um...") == "Open Safari and... Um...", "drafts without repeats are unchanged")
