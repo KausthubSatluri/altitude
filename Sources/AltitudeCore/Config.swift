@@ -58,6 +58,8 @@ public struct ProviderConfig: Codable, Hashable, Identifiable, Sendable {
         .init(id: "gemini", name: "Google Gemini", kind: .gemini, baseURL: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-3-flash", apiKeyEnv: "GEMINI_API_KEY"),
         .init(id: "openrouter", name: "OpenRouter", kind: .openai, baseURL: "https://openrouter.ai/api/v1", model: "openrouter/auto", apiKeyEnv: "OPENROUTER_API_KEY"),
         .init(id: "groq", name: "Groq", kind: .openai, baseURL: "https://api.groq.com/openai/v1", model: "llama-4-scout", apiKeyEnv: "GROQ_API_KEY"),
+        // Local SkyDive: DeepSeek's OpenAI-compatible API (sees screenshots and text when used).
+        .init(id: "deepseek", name: "DeepSeek", kind: .openai, baseURL: "https://api.deepseek.com/v1", model: "deepseek-flash", apiKeyEnv: "DEEPSEEK_API_KEY"),
     ]
 }
 
