@@ -28,7 +28,8 @@ Licensed under Apache-2.0. This is an independent project and is not affiliated 
 ## Requirements
 
 - macOS 14 Sonoma or later. Universal binary: Apple silicon and Intel.
-- About 150 MB of RAM idle, about 650 MB with voice in and out loaded. It runs on an 8 GB MacBook Air.
+- About 150 MB of RAM idle. With voice in and out loaded: about 800 MB with the Small speech model (the pick for 8 GB
+  Macs), about 1.1 GB with Large v3 Turbo. It runs on an 8 GB MacBook Air.
 - A model. The default is the [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) (`claude`, signed in).
 
 ## Install
@@ -89,19 +90,27 @@ Releases and local builds share one signature, so updates keep your permissions.
 
 ### Voice
 
-Voice input works out of the box: the English Whisper model (base.en, 57 MB) ships inside the app and runs offline.
 When you open Altitude with the shortcut, it starts listening; **click the pill to type instead**. Turn that off in
-Settings › General › "Listen when Altitude opens".
+Settings › General › "Listen when Altitude opens". What you say shows up under the pill **as you talk**, and each
+pause sends it, so Altitude can start before you finish.
 
-**Altitude can talk back.** In Settings › Voice, click **Download voice** (Kokoro, 150 MB, runs offline) and its
-replies are spoken aloud as well as shown on screen. It's off until you download it.
+Speech recognition is Whisper, running on your Mac (on the GPU on Apple silicon). Pick the model in **Settings › Voice**:
 
-For more accurate speech recognition (190 MB), download the small model and pick "small.en" in Settings › Voice:
+| Model | Size | Notes |
+|---|---|---|
+| Base (English) | 57 MB | Built in, works offline from the first launch |
+| Small (English) | 181 MB | Recommended for 8 GB Macs, the plain M1 and Intel Macs with 16 GB |
+| Medium (English) | 514 MB | More accurate, slower on older Macs |
+| Large v3 Turbo | 547 MB | Recommended for Apple silicon (M2 or newer, or any Pro/Max/Ultra) with 16 GB or more |
+| Large v3 | 1,031 MB | Most accurate, slowest |
 
-```sh
-M=~/Library/Application\ Support/Altitude/models; mkdir -p "$M"
-curl -L -o "$M/ggml-small.en-q5_1.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin
-```
+The **Recommended** tag is chosen from your Mac's chip and memory, and that's the default. Models download when you pick
+them, or the first time you talk, with a progress bar in Settings; until then Altitude listens with the best model it
+already has. On an M4, a 3–7 second command takes about 0.07 s (Base), 0.2–0.3 s (Small) or 1 s (Turbo) to transcribe.
+
+**Altitude talks back.** Replies are spoken aloud by Kokoro, also on your Mac. It's on by default; turn it off with
+**Speak replies aloud** in Settings › Voice, where you also pick one of 28 voices (American and British, female and male)
+and the speed. The voice (130 MB) downloads the first time it's needed; until then replies are only shown.
 
 ## Use
 
@@ -113,18 +122,28 @@ curl -L -o "$M/ggml-small.en-q5_1.bin" https://huggingface.co/ggerganov/whisper.
 | Switch between voice and typing | **⌘D** |
 | Steer | send a new instruction while it works |
 | Stop the task | the **Stop** button, or **Esc Esc** |
-| Take over | move your mouse; Altitude waits until you stop |
+| Take over | move your mouse or type; Altitude waits until you stop |
 | Move the overlay | drag the orb to the left or right top corner |
 | Remove a drawing | hover over it and click its **×** |
 
-The pill shows a short title for the current task ("Mow the lawn"-style); replies appear under it as dark capsules
-and stay a few seconds. Things to try beyond clicking and typing:
+The pill shows a short title for the current task ("Mow the lawn"-style) for as long as it runs, also while you type
+to it; replies appear under it as dark capsules and stay a few seconds. Things to try beyond clicking and typing:
 
 - **Arrange windows:** "Safari on the left half, Notes on the right", "put Music in the bottom right quarter".
 - **Draw:** "draw a smiley face in this sketch app" (real mouse strokes, any shape).
 - **Games:** "hold W for two seconds" (keys can be held, not just tapped).
 - **Restyle its replies:** "write that in red", "make it way bigger".
-- **Guide without clicking:** "where do I turn on dark mode?" draws an arrow and a circle instead.
+- **Guide without clicking:** "where do I turn on dark mode?" draws an arrow and a circle instead. Altitude only
+  draws when it helps like this, never to narrate its own clicks; turn drawings off in Settings › General.
+- **Keep going:** "play this game until it's over", "keep checking the page and tell me when it says shipped". Long
+  and looping tasks keep looking and acting until the goal is reached or you stop them (Stop button, **Esc Esc** or
+  **⌘.**). Before ending a long task, Altitude takes one more look to make sure it's really done.
+
+**When something fails.** If a model call fails (the CLI or API errors, times out or sends nothing), Altitude retries
+once. If it fails twice in a row, it stops the task and shows why ("Stopped: the model failed twice in a row. …").
+
+**Passwords stay yours.** Altitude never types into a password field: it asks you to type it, then carries on.
+On a Mac with two displays, it works on the display your pointer is on.
 
 ### Memory, not history
 
@@ -137,8 +156,8 @@ them, and Settings › General lists them, where you can forget one or all. Sett
 automatically. The main window opens at launch, from the Dock icon, and with **⌘0**.
 
 Settings (**⌘,**) cover custom instructions, mouse speed (Deliberate, Balanced, Fast), model speed (Default,
-Fastest), keep focus, memory and reset, shortcut, providers and API keys (stored in the Keychain), voice, and token
-budget.
+Fastest), drawings on screen (only when helpful, or off), keep focus, memory and reset, shortcut, providers and API
+keys (stored in the Keychain), speech model, spoken replies and voice, and token budget.
 
 ### Choose a model
 
@@ -165,7 +184,7 @@ at most 60 idle seconds) to hide its start-up time.
   CPU is 0%. The overlay is still when idle; its only animation, the orb breathing while a task runs, is drawn by Core
   Animation in the window server. Speech is spoken on a background queue, newest reply wins, and it never blocks the UI.
 - **Laptops:** the overlay stays below the menu bar and the notch (safe-area aware), and windows fit a 1280×800 display.
-  On Macs with 8 GB or less, the small Whisper model is swapped for base.
+  The recommended speech model follows the chip and memory, so an 8 GB MacBook Air gets Small, not Turbo.
 
 ## Build from source
 

@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 // Assert-based tests (Command Line Tools ship no XCTest). Run: swift run altitude-tests
 import Foundation
@@ -17,6 +18,22 @@ if CommandLine.arguments.dropFirst().first == "say", CommandLine.arguments.count
     try writeWAV(samples, rate: k.sampleRate, to: a[2])
     exit(samples.isEmpty ? 1 : 0)
 }
+
+// `altitude-tests draft <model file> <wav>`: live-transcript drafts of a recording, as they'd appear while you talk.
+func drafts() throws {
+    let a = CommandLine.arguments
+    let w = try Whisper(model: Whisper.modelURL(a[2]))
+    let f = try AVAudioFile(forReading: URL(fileURLWithPath: a[3]))
+    let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length))!
+    try f.read(into: buf)
+    let s = Bench.resample(Array(UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength))), from: Int(f.processingFormat.sampleRate))
+    for n in stride(from: 11200, through: s.count, by: 11200) {
+        let t0 = Date(); let text = w.transcribe(Array(s.prefix(n)), draft: true)
+        print(String(format: "%.1fs %4.0fms  ", Double(n) / 16000, Date().timeIntervalSince(t0) * 1000) + text)
+    }
+    print("final: " + w.transcribe(s))
+}
+if CommandLine.arguments.dropFirst().first == "draft", CommandLine.arguments.count >= 4 { try drafts(); exit(0) }   // Whisper is freed before exit
 
 /// 16-bit mono PCM WAV.
 func writeWAV(_ s: [Float], rate: Int, to path: String) throws {
@@ -90,6 +107,8 @@ do {
     let f = Frame(jpeg: Data(), pixelSize: CGSize(width: 1024, height: 576), screenSize: CGSize(width: 1920, height: 1080), hash: 0, capturedAt: Date())
     let p = f.toScreen(512, 288)
     check(abs(p.x - 960) < 0.01 && abs(p.y - 540) < 0.01, "center maps to center")
+    let side = Frame(jpeg: Data(), pixelSize: CGSize(width: 1024, height: 576), screenSize: CGSize(width: 1920, height: 1080), hash: 0, capturedAt: Date(), origin: CGPoint(x: 1920, y: -200))
+    check(side.toScreen(0, 0) == CGPoint(x: 1920, y: -200), "second display: model pixels map into that display")
 }
 
 // Provider stream parsing for all three API shapes.
@@ -117,8 +136,18 @@ do {
 // Settings round trip with missing keys.
 do {
     let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"activeProvider":"openai","ttsSpeed":1.3}"#.utf8))
-    check(s.activeProvider == "openai" && s.ttsSpeed == 1.3 && s.maxSteps == 40, "partial config decodes with defaults")
+    check(s.activeProvider == "openai" && s.ttsSpeed == 1.3 && s.maxSteps == 200 && s.speakReplies && s.sttModel == "", "partial config decodes with defaults")
+    let old = try JSONDecoder().decode(Settings.self, from: Data(#"{"memory":["use Mail"],"ttsEnabled":false,"maxSteps":40,"sttModel":"ggml-base.en-q5_1.bin"}"#.utf8))
+    check(old.memory == ["use Mail"] && old.speakReplies && old.maxSteps == 200 && old.sttModel == "", "1.0 config migrates (memory kept, replies on, recommended model)")
 } catch { check(false, "settings decode threw \(error)") }
+
+// Speech model recommendation by chip and memory; "" (Recommended) resolves to a model that is on disk.
+check(WhisperModel.recommended(chip: "Apple M4", ramGB: 24).id.contains("turbo"), "16 GB+ M4 gets Turbo")
+check(WhisperModel.recommended(chip: "Apple M2", ramGB: 8).id.contains("small"), "8 GB MacBook Air gets small")
+check(WhisperModel.recommended(chip: "Apple M1", ramGB: 16).id.contains("small"), "plain M1 gets small")
+check(WhisperModel.recommended(chip: "Intel(R) Core(TM) i5", ramGB: 8).id.contains("base"), "8 GB Intel gets base")
+check(WhisperModel.resolve("ggml-large-v3-q5_0.bin").installed, "a missing choice falls back to an installed model")
+check(Kokoro.voice(999) == Kokoro.englishVoices().first?.id ?? 0, "unknown voice falls back to the first English voice")
 
 // Word accuracy metric used by the STT benchmark.
 check(Bench.wordAccuracy("open safari now", "Open Safari, now.") == 1, "word accuracy exact")

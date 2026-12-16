@@ -57,6 +57,8 @@ public enum CLIModel {
         return a + ["-"]                            // prompt on stdin
     }
 
+    static let timeout: Double = 150
+
     static func stream(_ config: ProviderConfig, _ messages: [ChatMessage], onDelta: (String) -> Void) async throws -> (String, Usage) {
         guard let bin = binary(config.kind) else { throw ProviderError(message: installHint(config.kind)) }
         let (system, prompt, jpeg) = flatten(messages)
@@ -84,6 +86,10 @@ public enum CLIModel {
             try job.input.write(contentsOf: Data(full.utf8))
         }
         try job.input.close()
+        // A CLI that hangs (network, a login prompt) is ended, so the step fails and gets its one retry.
+        let watchdog = DispatchWorkItem { job.process.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
+        defer { watchdog.cancel() }
 
         return try await withTaskCancellationHandler {
             var failure: String?
@@ -97,6 +103,9 @@ public enum CLIModel {
             }
             job.process.waitUntilExit()
             if let failure { throw ProviderError(message: "\(config.name): \(failure.prefix(400))") }
+            if text.isEmpty && Date().timeIntervalSince(started) >= timeout {
+                throw ProviderError(message: "\(config.name) didn't answer within \(Int(timeout)) seconds.")
+            }
             if text.isEmpty && job.process.terminationStatus != 0 {
                 throw ProviderError(message: "\(config.name) exited with status \(job.process.terminationStatus). Is it signed in? Run `\(config.kind == .claudeCode ? "claude" : "codex")` once in Terminal.")
             }

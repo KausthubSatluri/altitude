@@ -4,21 +4,24 @@ import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
-/// One downscaled frame of the main display, ready to send to a model.
+/// One downscaled frame of one display, ready to send to a model.
 public struct Frame: Sendable {
     public let jpeg: Data
     public let pixelSize: CGSize      // size of the JPEG the model sees
-    public let screenSize: CGSize     // main display size in points
+    public let screenSize: CGSize     // the display's size in points
     public let hash: UInt64           // hash of every pixel: equal hashes = "screen unchanged"
     public let capturedAt: Date
+    public var origin: CGPoint = .zero   // the display's top-left corner in global points (non-zero on a second display)
+    public var displayID: UInt32 = 0
 
-    public init(jpeg: Data, pixelSize: CGSize, screenSize: CGSize, hash: UInt64, capturedAt: Date) {
+    public init(jpeg: Data, pixelSize: CGSize, screenSize: CGSize, hash: UInt64, capturedAt: Date, origin: CGPoint = .zero, displayID: UInt32 = 0) {
         self.jpeg = jpeg; self.pixelSize = pixelSize; self.screenSize = screenSize; self.hash = hash; self.capturedAt = capturedAt
+        self.origin = origin; self.displayID = displayID
     }
 
     /// Maps model pixel coordinates back to global screen points.
     public func toScreen(_ x: Double, _ y: Double) -> CGPoint {
-        CGPoint(x: x * screenSize.width / pixelSize.width, y: y * screenSize.height / pixelSize.height)
+        CGPoint(x: origin.x + x * screenSize.width / pixelSize.width, y: origin.y + y * screenSize.height / pixelSize.height)
     }
 }
 
@@ -28,8 +31,12 @@ public enum Screen {
 
     public static func capture(maxWidth: Int = 1024, quality: Double = 0.55) async throws -> Frame {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let mainID = CGMainDisplayID()
-        guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
+        // The display you're working on: the one under the pointer (the agent's own cursor keeps it there while it acts).
+        var ids = [CGDirectDisplayID](repeating: 0, count: 4), n: UInt32 = 0
+        CGGetDisplaysWithPoint(CGEvent(source: nil)?.location ?? .zero, 4, &ids, &n)
+        let wanted = n > 0 ? ids[0] : CGMainDisplayID()
+        guard let display = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() })
+                ?? content.displays.first else {
             throw ProviderError(message: "no display to capture")
         }
         let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
@@ -41,7 +48,8 @@ public enum Screen {
         cfg.showsCursor = true
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
         return Frame(jpeg: encodeJPEG(image, quality: quality), pixelSize: CGSize(width: image.width, height: image.height),
-                     screenSize: CGSize(width: display.width, height: display.height), hash: contentHash(image), capturedAt: Date())
+                     screenSize: CGSize(width: display.width, height: display.height), hash: contentHash(image), capturedAt: Date(),
+                     origin: CGDisplayBounds(display.displayID).origin, displayID: display.displayID)
     }
 
     public static func encodeJPEG(_ image: CGImage, quality: Double) -> Data {

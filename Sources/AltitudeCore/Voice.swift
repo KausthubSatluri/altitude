@@ -9,7 +9,8 @@ public final class Whisper: @unchecked Sendable {
     private let ctx: OpaquePointer
     private let lock = NSLock()
 
-    public init(model: URL, gpu: Bool = ProcessInfo.processInfo.environment["ALTITUDE_STT_GPU"] == "1") throws {
+    public init(model: URL, gpu: Bool? = nil) throws {
+        let gpu = gpu ?? (ProcessInfo.processInfo.environment["ALTITUDE_STT_GPU"].map { $0 == "1" } ?? WhisperModel.appleSilicon)   // Metal: 3-4x faster than the CPU on every model, same memory
         whisper_log_set({ _, _, _ in }, nil)  // keep stderr quiet
         var cp = whisper_context_default_params()
         cp.use_gpu = gpu
@@ -21,8 +22,8 @@ public final class Whisper: @unchecked Sendable {
     }
     deinit { whisper_free(ctx) }
 
-    /// 16 kHz mono float samples in, text out.
-    public func transcribe(_ samples: [Float]) -> String {
+    /// 16 kHz mono float samples in, text out. `draft`: faster and a little less exact, for the live transcript.
+    public func transcribe(_ samples: [Float], draft: Bool = false) -> String {
         lock.lock(); defer { lock.unlock() }
         var p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         p.n_threads = Int32(min(4, ProcessInfo.processInfo.activeProcessorCount))
@@ -30,6 +31,11 @@ public final class Whisper: @unchecked Sendable {
         p.single_segment = true
         p.no_context = true
         p.suppress_blank = true
+        // Drafts encode only as much of Whisper's 30 s window as the utterance needs (50 frames per second, plus margin):
+        // about 3x faster, but it misses some words, so the final text always uses the full window.
+        if draft {
+            p.audio_ctx = Int32(min(1500, (samples.count * 50 / 16000 + 256) / 64 * 64))   // +5 s: less margin repeats words
+        }
         p.print_progress = false; p.print_realtime = false; p.print_special = false; p.print_timestamps = false
         let rc: Int32 = "en".withCString { lang in
             p.language = lang
@@ -57,10 +63,82 @@ public final class Whisper: @unchecked Sendable {
     }
 }
 
+/// The Whisper models Altitude offers (whisper.cpp ggml files, downloaded on demand from Hugging Face).
+public struct WhisperModel: Identifiable, Hashable, Sendable {
+    public let id: String          // file name
+    public let name: String
+    public let megabytes: Int
+    public let note: String
+
+    public static let all: [WhisperModel] = [
+        .init(id: "ggml-base.en-q5_1.bin", name: "Base (English)", megabytes: 57, note: "Fastest. Built in."),
+        .init(id: "ggml-small.en-q5_1.bin", name: "Small (English)", megabytes: 181, note: "Fast and more accurate."),
+        .init(id: "ggml-medium.en-q5_0.bin", name: "Medium (English)", megabytes: 514, note: "Accurate, slower on older Macs."),
+        .init(id: "ggml-large-v3-turbo-q5_0.bin", name: "Large v3 Turbo", megabytes: 547, note: "Near-large accuracy, fast on the GPU."),
+        .init(id: "ggml-large-v3-q5_0.bin", name: "Large v3", megabytes: 1031, note: "Most accurate, slowest."),
+    ]
+    public static let bundled = all[0]
+
+    public var url: URL { URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/\(id)")! }
+    public var file: URL { Paths.models.appendingPathComponent(id) }
+    public var installed: Bool { self == Self.bundled || FileManager.default.fileExists(atPath: file.path) }
+
+
+    public static var ramGB: Int { Int(ProcessInfo.processInfo.physicalMemory >> 30) }
+    public static var chip: String {
+        var size = 0; sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
+        var buf = [CChar](repeating: 0, count: max(1, size)); sysctlbyname("machdep.cpu.brand_string", &buf, &size, nil, 0)
+        return String(cString: buf)
+    }
+    public static var appleSilicon: Bool { chip.hasPrefix("Apple") }
+
+    /// Picked from the chip and memory. Measured on an M4 (GPU) for a 3-7 s command: base 0.07 s, small 0.2-0.3 s,
+    /// Turbo about 1 s. So Turbo needs 16 GB and a chip newer than the plain M1; everything else gets small (Intel: base).
+    public static func recommended(chip: String = chip, ramGB: Int = ramGB) -> WhisperModel {
+        guard chip.hasPrefix("Apple") else { return ramGB >= 16 ? all[1] : all[0] }
+        return ramGB >= 16 && chip != "Apple M1" ? all[3] : all[1]
+    }
+
+    /// "" means "Recommended". Falls back to the best model already on disk while the chosen one downloads.
+    public static func resolve(_ setting: String) -> WhisperModel {
+        let want = all.first { $0.id == setting } ?? recommended()
+        if want.installed { return want }
+        return all.filter(\.installed).last { $0.megabytes <= want.megabytes } ?? bundled
+    }
+}
+
+/// Downloads a file with progress (0...1) and moves it into place only when complete.
+public enum Download {
+    public static func fetch(_ url: URL, to dest: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+        try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let tmp: URL = try await withCheckedThrowingContinuation { c in
+            let task = URLSession.shared.downloadTask(with: url) { file, response, error in
+                if let error { c.resume(throwing: error); return }
+                guard let file, (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    c.resume(throwing: ProviderError(message: "download failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0))")); return
+                }
+                // The system deletes `file` when this handler returns: keep it.
+                let keep = dest.deletingLastPathComponent().appendingPathComponent(".\(dest.lastPathComponent).part")
+                try? FileManager.default.removeItem(at: keep)
+                do { try FileManager.default.moveItem(at: file, to: keep); c.resume(returning: keep) } catch { c.resume(throwing: error) }
+            }
+            task.resume()
+            DispatchQueue.global(qos: .utility).async {
+                while task.state == .running { progress(task.progress.fractionCompleted); usleep(250_000) }
+            }
+        }
+        try? FileManager.default.removeItem(at: dest)
+        try FileManager.default.moveItem(at: tmp, to: dest)
+        progress(1)
+    }
+}
+
 /// Microphone capture with a simple energy VAD. Each finished utterance (a pause of `silence` s) is transcribed and
 /// delivered right away, so the agent can start on the first clause while the user keeps talking.
 public final class Listener: @unchecked Sendable {
     public var onText: (@Sendable (String) -> Void)?
+    /// What you've said so far in the current utterance, updated about once a second while you talk.
+    public var onPartial: (@Sendable (String) -> Void)?
     public var onLevel: (@Sendable (Float) -> Void)?
     public var onSpeaking: (@Sendable (Bool) -> Void)?
     public private(set) var muted = false
@@ -69,6 +147,10 @@ public final class Listener: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let whisper: Whisper
     private let queue = DispatchQueue(label: "altitude.stt")
+    private let partialQueue = DispatchQueue(label: "altitude.stt.partial", qos: .userInitiated)
+    private var partialBusy = false
+    private var partialAt = 0
+    private var utterance = 0
     private var converter: AVAudioConverter?
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
     private var segment: [Float] = []
@@ -105,6 +187,9 @@ public final class Listener: @unchecked Sendable {
         queue.async { self.segment = []; self.speaking = false }
     }
 
+    /// Audio from somewhere other than the microphone (16 kHz mono), through the same voice detection and transcription.
+    public func feed(_ samples: [Float]) { queue.async { self.process(samples) } }
+
     public func setMuted(_ m: Bool) { muted = m; if m { queue.async { self.segment = []; self.speaking = false } } }
 
     private func ingest(_ buf: AVAudioPCMBuffer) {
@@ -138,11 +223,24 @@ public final class Listener: @unchecked Sendable {
             let ended = Double(quietSamples) / 16000 >= silence
             if ended || segment.count > 16000 * 15 {
                 let audio = segment
-                segment = []; speaking = false; quietSamples = 0
+                segment = []; speaking = false; quietSamples = 0; partialAt = 0; utterance += 1
                 onSpeaking?(false)
                 if audio.count > 16000 * 3 / 10 {
                     let text = whisper.transcribe(audio)
                     if !text.isEmpty { onText?(text) }
+                }
+            }
+            // First draft after 1.2 s: shorter clips make Whisper repeat itself ("open my, open my").
+            else if onPartial != nil, !partialBusy, segment.count >= 19200, segment.count - partialAt >= 16000 * 7 / 10 {
+                // Live transcript: re-read the utterance so far off the capture queue; a stale result is dropped.
+                partialBusy = true; partialAt = segment.count
+                let audio = segment, id = utterance
+                partialQueue.async {
+                    let text = self.whisper.transcribe(audio, draft: true)
+                    self.queue.async {
+                        self.partialBusy = false
+                        if id == self.utterance, !text.isEmpty { self.onPartial?(text) }
+                    }
                 }
             }
         } else {
@@ -186,12 +284,13 @@ public final class Kokoro: @unchecked Sendable {
 
     public static var installed: Bool { FileManager.default.fileExists(atPath: defaultDir.appendingPathComponent("model.int8.onnx").path) }
 
-    /// Downloads and unpacks the Kokoro voice (sherpa-onnx release) into `defaultDir`.
-    public static func download(from url: URL = URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2")!) async throws {
-        let (tmp, response) = try await URLSession.shared.download(from: url)
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ProviderError(message: "voice download failed (\((response as? HTTPURLResponse)?.statusCode ?? 0))") }
+    /// Downloads and unpacks Kokoro (sherpa-onnx release, int8, 28 English voices) into `defaultDir`.
+    public static func download(from url: URL = URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2")!,
+                                progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
         let parent = defaultDir.deletingLastPathComponent()
+        let tmp = parent.appendingPathComponent("kokoro.tar.bz2")
+        try await Download.fetch(url, to: tmp) { progress($0 * 0.95) }   // unpacking is the last 5 %
+        defer { try? FileManager.default.removeItem(at: tmp) }
         let staging = parent.appendingPathComponent("kokoro-download")
         try? FileManager.default.removeItem(at: staging)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -204,6 +303,23 @@ public final class Kokoro: @unchecked Sendable {
         }
         try? FileManager.default.removeItem(at: defaultDir)
         try FileManager.default.moveItem(at: staging, to: defaultDir)
+    }
+
+    /// English voices in the installed voice pack, by speaker id. v1.0 (current download) has 28; v1.1 (Altitude 1.0) has 3.
+    public static func englishVoices(dir: URL = defaultDir) -> [(id: Int32, name: String)] {
+        let size = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("voices.bin").path)[.size] as? Int) ?? 0
+        if size / (510 * 256 * 4) == 103 { return [(0, "Maple"), (1, "Sol"), (2, "Vale (British)")] }
+        let names = ["Alloy", "Aoede", "Bella", "Heart", "Jessica", "Kore", "Nicole", "Nova", "River", "Sarah", "Sky",
+                     "Adam", "Echo", "Eric", "Fenrir", "Liam", "Michael", "Onyx", "Puck", "Santa",
+                     "Alice (British)", "Emma (British)", "Isabella (British)", "Lily (British)",
+                     "Daniel (British)", "Fable (British)", "George (British)", "Lewis (British)"]
+        return names.enumerated().map { (Int32($0.offset), $0.element) }
+    }
+
+    /// The chosen voice if the installed pack has it as an English voice, else the pack's first one.
+    public static func voice(_ wanted: Int32) -> Int32 {
+        let list = englishVoices()
+        return list.contains { $0.id == wanted } ? wanted : list.first?.id ?? 0
     }
 
     public static var defaultDir: URL {
@@ -241,18 +357,19 @@ public final class Speaker: @unchecked Sendable {
     private let player = AVAudioPlayerNode()
     private var format: AVAudioFormat?
     private var lastUse = Date()
+    private var epoch = 0   // bumped by stop() and by each new line, so sentences of an older line are dropped
 
     public init() {}
 
     public func say(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard enabled, !t.isEmpty else { return }
-        let start: Bool = lock.withLock { pending = (t, Date()); if busy { return false }; busy = true; return true }
+        guard enabled, !t.isEmpty, Kokoro.installed else { return }   // not downloaded yet: replies are only shown
+        let start: Bool = lock.withLock { pending = (t, Date()); epoch += 1; if busy { return false }; busy = true; return true }
         if start { queue.async { self.drain() } }
     }
 
     public func stop() {
-        lock.withLock { pending = nil }
+        lock.withLock { pending = nil; epoch += 1 }
         player.stop()
     }
 
@@ -270,19 +387,32 @@ public final class Speaker: @unchecked Sendable {
 
     private func drain() {
         while true {
-            guard let (text, asked) = lock.withLock({ () -> (String, Date)? in
+            guard let (text, asked, line) = lock.withLock({ () -> (String, Date, Int)? in
                 guard let p = pending else { busy = false; return nil }
-                pending = nil; return p
+                pending = nil; return (p.0, p.1, epoch)
             }) else { return }
             guard let k = loadIfNeeded() else { lock.withLock { busy = false }; onError?(loadError ?? "speech unavailable"); return }
-            let samples = k.synthesize(text, voice: voice, speed: speed)
+            // Sentence by sentence: the first one plays while the rest are synthesized.
+            for (i, sentence) in Self.sentences(text).enumerated() {
+                guard lock.withLock({ epoch == line }) else { break }
+                let samples = k.synthesize(sentence, voice: Kokoro.voice(voice), speed: speed)
+                guard lock.withLock({ epoch == line }) else { break }
+                play(samples, rate: k.sampleRate, replace: i == 0)
+                if i == 0 { onLatency?(Date().timeIntervalSince(asked)) }
+            }
             lastUse = Date()
-            play(samples, rate: k.sampleRate)
-            onLatency?(Date().timeIntervalSince(asked))
         }
     }
 
-    private func play(_ samples: [Float], rate: Int) {
+    static func sentences(_ text: String) -> [String] {
+        var out: [String] = []
+        text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { s, _, _, _ in
+            if let s = s?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { out.append(s) }
+        }
+        return out.isEmpty ? [text] : out
+    }
+
+    private func play(_ samples: [Float], rate: Int, replace: Bool) {
         guard !samples.isEmpty else { return }
         if format == nil {
             format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)
@@ -293,7 +423,7 @@ public final class Speaker: @unchecked Sendable {
         buf.frameLength = AVAudioFrameCount(samples.count)
         samples.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
         if !engine.isRunning { try? engine.start() }
-        player.stop()  // newest status wins
+        if replace { player.stop() }  // a new line cuts off the old one; its later sentences queue up behind it
         player.scheduleBuffer(buf)
         player.play()
     }

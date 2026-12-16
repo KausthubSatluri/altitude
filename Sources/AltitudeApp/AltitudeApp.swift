@@ -71,7 +71,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AnnotationController.shared.setUp()
             AppModel.shared.registerHotKey()
             if CommandLine.arguments.contains("--overlay") { OverlayController.shared.show(listen: CommandLine.arguments.contains("--listen")) }
-            if CommandLine.arguments.contains("--demo") { OverlayController.shared.show(); AppModel.shared.demo() }
+            let args0 = CommandLine.arguments
+            if args0.contains("--demo") { OverlayController.shared.show(); AppModel.shared.demo() }
+            // `--settings <tab>`: open Settings on that tab; `--download <model file | kokoro>`: same as its Download button.
+            if let i = args0.firstIndex(of: "--settings"), i + 1 < args0.count {
+                UserDefaults.standard.set(args0[i + 1], forKey: "settingsTab")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    NSApp.activate()   // the app menu's own "Settings…" item (⌘,)
+                    if let m = NSApp.mainMenu?.items.first?.submenu, let k = m.items.firstIndex(where: { $0.keyEquivalent == "," }) { m.performActionForItem(at: k) }
+                }
+            }
+            if let i = args0.firstIndex(of: "--download"), i + 1 < args0.count {
+                if args0[i + 1] == "kokoro" { AppModel.shared.downloadVoice() }
+                else if let m = WhisperModel.all.first(where: { $0.id == args0[i + 1] }) { AppModel.shared.download(m) }
+            }
+            // `--hear <audio file>`: speak to Altitude with a recording instead of the microphone.
+            if let i = CommandLine.arguments.firstIndex(of: "--hear"), i + 1 < CommandLine.arguments.count {
+                OverlayController.shared.show()
+                AppModel.shared.startListening(recording: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+            }
             // `--run "instruction"`: open the overlay and start a task (scripting and end-to-end tests).
             let args = CommandLine.arguments
             // `--hide-others`: a clean desktop for recordings; everything comes back when Altitude quits.
@@ -83,11 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if delay > 0 { AppModel.shared.status = "Listening" }
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { AppModel.shared.send(args[i + 1]) }
             }
-            if args.contains(where: { ["--run", "--overlay", "--demo"].contains($0) }) {   // scripted: overlay only, no main window
+            if args.contains(where: { ["--run", "--overlay", "--demo", "--hear", "--settings"].contains($0) }) {   // scripted: overlay only, no main window
                 DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.hasPrefix("home") == true }.forEach { $0.orderOut(nil) } }
             }
             // A plain launch always shows the window, even if it was closed when Altitude last quit.
-            if !args.contains(where: { ["--run", "--overlay", "--demo"].contains($0) }) { AppModel.shared.showHome() }
+            if !args.contains(where: { ["--run", "--overlay", "--demo", "--hear", "--settings"].contains($0) }) { AppModel.shared.showHome() }
         }
         if let start {   // startup benchmark hook: time from exec to a ready UI
             DispatchQueue.main.async {
@@ -142,6 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if hidOthers { NSApp.unhideAllApplications(nil) }
+        MainActor.assumeIsolated { AppModel.shared.releaseVoice() }   // ggml's Metal teardown aborts if a Whisper context outlives exit()
         CLIModel.Pool.shared.drain()
     }
 

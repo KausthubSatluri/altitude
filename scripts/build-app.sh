@@ -6,7 +6,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-VERSION="${VERSION:-1.0}"
+VERSION="${VERSION:-1.1}"
 DIST="$ROOT/dist"; APP="$DIST/Altitude.app"
 
 # Universal only if every static lib carries both slices (scripts/bootstrap.sh builds them).

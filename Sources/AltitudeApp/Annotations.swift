@@ -25,9 +25,23 @@ final class AnnotationController {
         w.orderFrontRegardless()
         window = w
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in if let s = NSScreen.screens.first { self?.window?.setFrame(s.frame, display: true) } }
+            Task { @MainActor in self?.follow(nil) }
         }
     }
+
+    /// Moves the drawing layer to the display the agent is watching (`display`: its global top-left bounds).
+    func follow(_ display: CGRect?) {
+        if let display { shown = display }
+        let screen = NSScreen.screens.first { s in
+            let id = (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+            return CGDisplayBounds(id).origin == shown.origin
+        } ?? NSScreen.screens.first
+        guard let screen else { return }
+        window?.setFrame(screen.frame, display: true)
+        let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
+        hover.origin = CGDisplayBounds(id).origin
+    }
+    private var shown = CGRect.zero
 
     /// Mouse tracking runs only while drawings exist (no idle event handling = battery friendly).
     func drawingsChanged(_ list: [Annotation]) {
@@ -64,7 +78,10 @@ final class AnnotationController {
     }
 }
 
-final class HoverState: ObservableObject { @Published var id: Int? }
+final class HoverState: ObservableObject {
+    @Published var id: Int?
+    @Published var origin = CGPoint.zero   // top-left of the display the canvas covers, in global points (drawings use global points)
+}
 
 struct AnnotationCanvas: View {
     @EnvironmentObject var model: AppModel
@@ -94,6 +111,7 @@ struct AnnotationCanvas: View {
             }
             if let c = model.cursor { AgentCursor(pressed: model.cursorPress).position(x: c.x + 11, y: c.y + 14).animation(.interactiveSpring(duration: 0.08), value: c) }
         }
+        .offset(x: -hover.origin.x, y: -hover.origin.y)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea()
         .onChange(of: model.annotations.map(\.id)) { _, _ in AnnotationController.shared.drawingsChanged(model.annotations) }

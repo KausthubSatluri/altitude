@@ -1,6 +1,6 @@
 # Altitude: status report
 
-Date: 2026-12-15. Test machine: an Apple silicon Mac running macOS 27.
+Date: 2026-12-15, round 3 on 2026-12-16. Test machine: an Apple silicon Mac running macOS 27.
 
 Legend:
 - **Verified**: exercised on this machine (app, CLI or automated test).
@@ -22,6 +22,40 @@ clicks and keystrokes on this Mac, driven by the Claude Code CLI as the model.
 | The separate `altitude` command-line tool | Removed on request. The CLIs Altitude supports are the Claude Code and Codex CLIs, as model providers |
 | Apache-2.0 license, no OpenAI names or assets in the app | Done |
 | Original logo, also used as the app icon (comparison in docs/research.md) | Done |
+
+## Round 3: Altitude 1.1 (2026-12-16)
+
+Every row was run in the installed app on this Mac (Apple M4, 24 GB, one 1920×1080 display, no microphone) with the
+Claude Code CLI (haiku), real clicks and keystrokes, and checked in the event log and screenshots. With no microphone,
+spoken requests were tested by feeding a Kokoro recording through the same listener the mic uses (`--hear <file>`).
+
+| # | Brief item | Status | Evidence |
+|---|---|---|---|
+| 1 | Whisper model picker (Base, Small, Medium, Large v3 Turbo, Large v3), **Recommended** tag from chip and RAM, recommended model is the default, downloads on demand with progress | Verified | Settings › Voice shows the five models, "Recommended" on Turbo for M4/24 GB, a live progress bar (Large v3 at 7%). Medium downloaded in the app (514 MB in 56 s). Choosing an undownloaded model kept listening with Turbo and fetched the new one in the background. Recommendation rules unit-tested (8 GB Air → Small, plain M1 → Small, 8 GB Intel → Base) |
+| 2 | Kokoro voice picker | Verified | Voice pack moved to Kokoro v1.0 (28 English voices; 1.0 had 3). Downloaded in the app (130 MB). Voices 3, 11, 21, 26 synthesized and read back word for word by Whisper |
+| 3 | Spoken replies on by default, with a toggle | Verified | New `speakReplies` setting (default on; old configs migrate to on). Replies are now spoken sentence by sentence: first audio 1.9 s after the reply (was 4.2 s), including the cold voice load |
+| 4 | Live transcript while talking | Verified | Drafts under the pill about every 0.7 s ("Hey Altitude, what is the capital of Japan and roughly how many…"), then the final text. Drafts use a trimmed audio window (≈3× faster); the final text uses the full window |
+| 5 | Task title on every Mac | Verified | Cause: once you typed, the pill showed the empty text field instead of the title. Now the title replaces the placeholder while a task runs. Screenshots: "Working" → "Write beach packing list" → "Ready" |
+| 6 | Selective text overlays plus a setting | Verified | "Work out 12 × 34 in Calculator": no drawings. "Where's the clear-everything button? Show me": a circle and label on AC. With Settings › General › Drawings on screen = Off: answered in words, nothing drawn |
+| 7 | Retry once, then stop and say why | Verified | With a model name that doesn't exist: "Retrying", then "Stopped: the model failed twice in a row. Claude Code CLI: There's an issue with the selected model…" on screen, pill "Stopped". CLI calls also time out after 150 s. An empty reply counts as a failure |
+| 8 | Long and looping tasks continue until done or stopped | Verified | "Play this tic-tac-toe game against the computer until it's over" (the computer answers after 2.5 s): 5 moves, waited each turn, one extra check, stopped at "Game over: draw". 12 steps, 50 s. General fixes, nothing game-specific: the task's own words go into every step (they used to fall out of the summary after 4 steps), the prompt treats ongoing goals as unfinished until the end state shows, a long task that says "done" gets one fresh look, and the usage check-in moved from 40 to 200 steps |
+| 9 | More Skydive features | Verified / Built | **Typing pauses the agent** like moving the mouse (Skydive's help page). **Password fields:** it never types into one and hands that step to you (verified on a sign-in page: username typed, password left, "Need a hand here"). **Second display:** it works on the display under the pointer and draws there (built and unit-tested; this Mac has one display) |
+
+Also fixed while testing:
+- **Remembered preferences were never loaded back.** The line that read them sat inside a comment in `Config.swift`,
+  so memory was lost on every relaunch. Verified: "Remember that I prefer the Still browser" → relaunch → "Search the
+  web for banana bread recipes" opened Still.
+- **First click into another app was lost** when Altitude itself was in front (after typing in its window or `--run`):
+  the click only activated the app. Mouse actions now hand focus over first, as keystrokes already did. Verified on the
+  sign-in page.
+- **Quitting after voice use would crash** with Metal on: ggml aborts at exit if a Whisper context is still alive. The
+  app now frees it when quitting.
+- Whisper uses the GPU on Apple silicon: 3–4× faster than the CPU on every model with the same memory (M4: Turbo 0.97 s
+  vs 3.5 s for a 2.7 s phrase; Small 0.23 s vs 0.81 s). Intel Macs stay on the CPU.
+
+Regression checks in this round: window layout ("TextEdit left half, Calculator right half"), reply restyling (red,
+bigger), confirmation/hand-off cards, guide-mode drawings, opening apps and links, typing, answering questions.
+Unit tests: **46 passed, 0 failed**.
 
 ## Feature checklist (IDs from docs/research.md)
 
@@ -111,7 +145,7 @@ window bounds. Details per feature in docs/VIDEO-LEARNINGS.md.
 | S6 | Arrange windows (`window`: app, x, y, w, h via Accessibility) | Verified | "Put TextEdit on the left half of the screen and Font Book on the right half" → bounds 0/960 × 960 wide each, 12 s |
 | S7 | Speak replies aloud (Kokoro) | Verified | "What is the capital of Japan?" → "Tokyo." shown and spoken 1.13 s later (cold voice load). In-app **Download voice**: the archive's layout was verified to unpack to `model.int8.onnx` + `voices.bin` + `tokens.txt` |
 | S8 | Several standing tasks in one session | Built | Steering (F10) feeds new instructions into the running loop; one session keeps its context. Not stress-tested with parallel games |
-| S9 | Act on a second display | Not built | Capture is main-display only; this Mac has one display, so it couldn't be verified either |
+| S9 | Act on a second display | Built (1.1) | Works on the display under the pointer and draws there; coordinate mapping unit-tested. This Mac has one display, so it wasn't run live |
 
 ### Demo video (docs/media/altitude-demo.mp4)
 
@@ -168,8 +202,8 @@ session through the real event path, and taking screenshots.
 
 ## Optimizations made
 
-- Whisper runs on CPU by default: 47 ms load versus about 4.9 s for a cold Metal load, with the same accuracy on short
-  phrases. `ALTITUDE_STT_GPU=1` turns Metal back on.
+- Whisper runs on the GPU on Apple silicon since 1.1 (3–4× faster, same memory). Metal compiles its shaders once on
+  a new Mac (about 5 s, then cached; later loads take 0.06–0.35 s). `ALTITUDE_STT_GPU=0` forces the CPU.
 - onnxruntime for Kokoro is Microsoft's arm64 build (macOS 14.0 minimum, the same 1.28.1 ABI) in place of sherpa's
   (minimum macOS 15.5). It also made `say` faster: 2.9 s → 2.0 s cold.
 - The speech runtime is weak-linked. If it can't load (older macOS on Intel), the app still launches without spoken
@@ -189,7 +223,7 @@ session through the real event path, and taking screenshots.
   quick steps in a row can still wait for a fresh one.
 - The bundle is signed with a self-signed "Altitude Release" certificate, not notarized, so Gatekeeper asks on first
   open (Open Anyway). Local builds use the same certificate, so permissions survive rebuilds and updates.
-- Only the main display is seen and controlled (S9).
+- A second display is built but not verified live: this Mac has one display (S9).
 - The x86_64 slice is built and linked but was not run (Rosetta is off on this Mac). On Intel Macs running macOS 14,
   spoken status may be unavailable: sherpa's x86_64 onnxruntime targets 15.5, and the app falls back to text.
 - Not tested on a real 8 GB machine or a notched display. The memory figures above and the safe-area code are the

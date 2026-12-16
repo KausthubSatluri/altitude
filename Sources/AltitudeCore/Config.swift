@@ -71,6 +71,9 @@ public enum ActionSpeed: String, Codable, CaseIterable, Sendable {
 
 public enum ModelSpeed: String, Codable, CaseIterable, Sendable { case `default`, fastest }
 
+/// When the agent may draw labels, arrows, circles and checklists over your screen.
+public enum DrawMode: String, Codable, CaseIterable, Sendable { case helpful, off }
+
 public struct Hotkey: Codable, Hashable, Sendable {
     public var keyCode: UInt32 = 49        // space
     public var modifiers: UInt32 = 0x0800  // Carbon optionKey: ⌥Space
@@ -91,12 +94,13 @@ public struct Settings: Codable, Sendable {
     public var memory: [String] = []
     public var useMemory: Bool = true
     // Voice
-    public var sttModel: String = "ggml-base.en-q5_1.bin"
-    public var ttsEnabled: Bool = false   // spoken status is opt-in (Settings › Voice)
-    public var ttsVoice: Int32 = 0   // af_alloy... see kokoro voices
+    public var sttModel: String = ""      // "" = Recommended for this Mac (WhisperModel.recommended)
+    public var speakReplies: Bool = true  // Kokoro reads replies aloud; downloaded on first use
+    public var ttsVoice: Int32 = 3        // Heart; see Kokoro.englishVoices
     public var ttsSpeed: Float = 1.15
+    public var drawings: DrawMode = .helpful
     // Agent / token budget
-    public var maxSteps: Int = 40
+    public var maxSteps: Int = 200        // a usage check-in after this many steps; long tasks then continue on OK
     public var screenshotWidth: Int = 1024
     public var historyTurns: Int = 4
     public var contextBudgetTokens: Int = 6000
@@ -133,10 +137,15 @@ extension Settings {
         providers = v("providers", providers); activeProvider = v("activeProvider", activeProvider)
         fastProvider = v("fastProvider", fastProvider); customInstructions = v("customInstructions", customInstructions)
         actionSpeed = v("actionSpeed", actionSpeed); modelSpeed = v("modelSpeed", modelSpeed)
-        keepFocus = v("keepFocus", keepFocus); autoListen = v("autoListen", autoListen); hotkey = v("hotkey", hotkey); if hotkey == Hotkey(modifiers: 0x1000) { hotkey = Hotkey() }   // ⌃Space was the default before 1.0; memory = v("memory", memory)
+        keepFocus = v("keepFocus", keepFocus); autoListen = v("autoListen", autoListen); hotkey = v("hotkey", hotkey); if hotkey == Hotkey(modifiers: 0x1000) { hotkey = Hotkey() }   // ⌃Space was the default before 1.0
+        memory = v("memory", memory)
         useMemory = v("useMemory", useMemory); sttModel = v("sttModel", sttModel)
-        ttsEnabled = v("ttsEnabled", ttsEnabled); ttsVoice = v("ttsVoice", ttsVoice); ttsSpeed = v("ttsSpeed", ttsSpeed)
-        maxSteps = v("maxSteps", maxSteps); screenshotWidth = v("screenshotWidth", screenshotWidth)
+        if sttModel == "ggml-base.en-q5_1.bin" { sttModel = "" }   // the pre-1.1 default: now the Mac's recommended model
+        // `speakReplies` replaces `ttsEnabled` (off by default before 1.1), so spoken replies start on for everyone.
+        speakReplies = v("speakReplies", speakReplies); ttsVoice = v("ttsVoice", ttsVoice); ttsSpeed = v("ttsSpeed", ttsSpeed)
+        drawings = v("drawings", drawings)
+        maxSteps = v("maxSteps", maxSteps); if maxSteps == 40 { maxSteps = 200 }
+        screenshotWidth = v("screenshotWidth", screenshotWidth)
         historyTurns = v("historyTurns", historyTurns); contextBudgetTokens = v("contextBudgetTokens", contextBudgetTokens)
         dryRun = v("dryRun", dryRun)
         // Migrate old files: drop removed providers, add new presets, keep the user's edits to existing ones.

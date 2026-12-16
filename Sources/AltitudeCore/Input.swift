@@ -12,7 +12,9 @@ public final class InputDriver: @unchecked Sendable {
     public var onCursor: (@Sendable (CGPoint, Gesture) -> Void)?
     /// Keystrokes go to this app when set (see `keyboardTarget`), else to whatever has keyboard focus.
     public var keyTarget: pid_t?
-    private func postKey(_ e: CGEvent) { if let p = keyTarget { e.postToPid(p) } else { e.post(tap: .cghidEventTap) } }
+    private func postKey(_ e: CGEvent) { ignoreKeysUntil = Date() + 1.5; if let p = keyTarget { e.postToPid(p) } else { e.post(tap: .cghidEventTap) } }
+    /// Keystrokes before this moment aren't "the user typing": our own, or the Return that just sent Altitude a request.
+    public var ignoreKeysUntil = Date.distantPast
     private var agentPoint: CGPoint?
 
     public init() {}
@@ -24,14 +26,34 @@ public final class InputDriver: @unchecked Sendable {
 
     public var mouse: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
-    /// The user always wins: if they moved the mouse away from where we left it, wait until they stop for `quiet` seconds.
+    /// True when keyboard focus, or the field the agent just clicked (focus can lag a click), is a password field.
+    public func focusIsSecure() -> Bool {
+        func secure(_ el: AXUIElement?) -> Bool {
+            var sub: CFTypeRef?
+            guard let el else { return false }
+            AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub)
+            return sub as? String == kAXSecureTextFieldSubrole as String
+        }
+        let system = AXUIElementCreateSystemWide()
+        var focused: CFTypeRef?
+        if AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+           let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(), secure((focused as! AXUIElement)) { return true }
+        var hit: AXUIElement?
+        guard let p = agentPoint, AXUIElementCopyElementAtPosition(system, Float(p.x), Float(p.y), &hit) == .success else { return false }
+        return secure(hit)
+    }
+
+    /// The user always wins: if they moved the mouse away from where we left it, or are typing, wait until they've
+    /// been still for `quiet` seconds.
     public func yieldToUser(quiet: Double = 1.0, cancelled: () -> Bool) async -> Bool {
-        guard !dryRun, let last = agentPoint, hypot(mouse.x - last.x, mouse.y - last.y) > 6 else { return false }
+        let typing = { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) < quiet && Date() > self.ignoreKeysUntil }
+        let moved = agentPoint.map { hypot(mouse.x - $0.x, mouse.y - $0.y) > 6 } ?? false
+        guard !dryRun, moved || typing() else { return false }
         var still = mouse, stillSince = Date()
         while !cancelled() {
             try? await Task.sleep(nanoseconds: 100_000_000)
             let now = mouse
-            if hypot(now.x - still.x, now.y - still.y) > 1 { still = now; stillSince = Date() }
+            if hypot(now.x - still.x, now.y - still.y) > 1 || typing() { still = now; stillSince = Date() }
             if Date().timeIntervalSince(stillSince) >= quiet { break }
         }
         agentPoint = mouse

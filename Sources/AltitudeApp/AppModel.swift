@@ -27,6 +27,10 @@ final class AppModel: ObservableObject {
     @Published var sessionTokens = 0
     @Published var lastFirstToken: Double?
     @Published var overlayVisible = false
+    @Published var title: String?            // the current task's short name, shown in the pill while it runs
+    @Published var heard = ""                // live transcript of what you're saying
+    @Published var downloads: [String: Double] = [:]   // file or "kokoro" -> progress 0...1
+    @Published var downloadError = ""
 
     let speaker = Speaker()
     private(set) var agent: Agent!
@@ -35,11 +39,10 @@ final class AppModel: ObservableObject {
     private var unloadVoice: DispatchWorkItem?
     private var unloadTTS: DispatchWorkItem?
     private var replyHide: DispatchWorkItem?
-
-    static var lowMemory: Bool { ProcessInfo.processInfo.physicalMemory <= 8 << 30 }
+    private var heardHide: DispatchWorkItem?
+    private var whisperID: String?
 
     init() {
-        if Self.lowMemory && settings.sttModel.contains("small") { settings.sttModel = "ggml-base.en-q5_1.bin" }
         // Conversations were removed in 1.0: clear what older builds saved. Only remembered preferences persist.
         for f in ["conversations", "runs.json", "conversation.json"] { try? FileManager.default.removeItem(at: Paths.support.appendingPathComponent(f)) }
         UserDefaults.standard.removeObject(forKey: "currentConversation"); UserDefaults.standard.removeObject(forKey: "pane")
@@ -49,7 +52,13 @@ final class AppModel: ObservableObject {
     }
 
     func applySettings() {
-        speaker.voice = settings.ttsVoice; speaker.speed = settings.ttsSpeed; speaker.enabled = settings.ttsEnabled
+        speaker.voice = settings.ttsVoice; speaker.speed = settings.ttsSpeed; speaker.enabled = settings.speakReplies
+        // A different speech model was picked (or finished downloading): load it next time, or now if listening.
+        if whisperID != nil, whisperID != WhisperModel.resolve(settings.sttModel).id {
+            let listening = voiceMode
+            listener?.stop(); listener = nil; whisper = nil; whisperID = nil
+            if listening { startListening() }
+        }
         agent?.settings = settings
         agent?.input.speed = settings.actionSpeed
     }
@@ -81,9 +90,15 @@ final class AppModel: ObservableObject {
         log("\(e)")
         switch e {
         case .status(let s): withAnimation(Motion.quick) { status = s }
+        case .title(let t): withAnimation(Motion.quick) { title = t; if working { status = "Working" } }   // a new step clears "Retrying" etc.
+        case .display(let r): AnnotationController.shared.follow(r)
         case .say(let s): show(reply: s)
         case .working(let w):
-            withAnimation(Motion.quick) { working = w; if !w && status != "Stopped" { status = voiceMode ? "Listening" : "Ready" } }
+            withAnimation(Motion.quick) {
+                working = w
+                if w { title = nil; status = "Working" }
+                else if status != "Stopped" { status = voiceMode ? "Listening" : "Ready" }
+            }
             if !w { scheduleTTSUnload() }
         case .action: break
         case .annotate(let a): withAnimation(Motion.enter) { annotations.append(a) }
@@ -98,7 +113,7 @@ final class AppModel: ObservableObject {
             }
         case .confirm(let q): withAnimation(Motion.quick) { confirmQuestion = q }
         case .done: break
-        case .error(let s): show(reply: s); withAnimation(Motion.quick) { status = "Something went wrong" }
+        case .error(let s): show(reply: s); withAnimation(Motion.quick) { status = "Stopped" }
         case .usage(let u, let total): sessionTokens = total; lastFirstToken = u.firstTokenSeconds
         case .remember(let r): if !settings.memory.contains(r) { settings.memory.append(r) }
         }
@@ -135,6 +150,10 @@ final class AppModel: ObservableObject {
         guard !t.isEmpty else { return }
         if confirmQuestion != nil { confirmQuestion = nil }
         unloadTTS?.cancel()
+        if settings.speakReplies && !Kokoro.installed && downloads["kokoro"] == nil {
+            show(reply: "Getting the voice for spoken replies (130 MB). Replies are shown on screen until it's ready.")
+            downloadVoice()
+        }
         agent.send(t)
     }
 
@@ -145,7 +164,7 @@ final class AppModel: ObservableObject {
     }
 
     func confirm(_ ok: Bool) {
-        withAnimation(Motion.quick) { confirmQuestion = nil }
+        withAnimation(Motion.quick) { confirmQuestion = nil; if working { status = "Working" } }
         agent.resolveConfirm(ok)
     }
 
@@ -159,28 +178,52 @@ final class AppModel: ObservableObject {
 
     func toggleVoice() { voiceMode ? stopListening() : startListening() }
 
-    func startListening() {
+    /// `recording`: feed this audio file through the same path as the microphone (Macs without a mic, tests, demos).
+    func startListening(recording: URL? = nil) {
         unloadVoice?.cancel()
         log("voice: starting (mic \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue))")
-        Listener.requestPermission { ok in
+        let ask: (@escaping @Sendable (Bool) -> Void) -> Void = recording == nil ? Listener.requestPermission : { $0(true) }   // a recording needs no mic
+        ask { ok in
             Task { @MainActor in
                 self.log("voice: permission \(ok)")
-                guard ok else { self.show(reply: "Microphone access is off. Turn it on in System Settings > Privacy & Security > Microphone."); return }
+                guard ok || recording != nil else { self.show(reply: "Microphone access is off. Turn it on in System Settings > Privacy & Security > Microphone."); return }
                 do {
+                    let use = WhisperModel.resolve(self.settings.sttModel)
+                    let wanted = WhisperModel.all.first { $0.id == self.settings.sttModel } ?? WhisperModel.recommended()
+                    if !wanted.installed && self.downloads[wanted.id] == nil {
+                        // Better model for this Mac not here yet: fetch it in the background and listen with what's on disk.
+                        self.show(reply: "Getting the \(wanted.name) speech model (\(wanted.megabytes) MB). Using \(use.name) until it's ready.")
+                        self.download(wanted)
+                    }
                     if self.whisper == nil {
-                        self.whisper = try Whisper(model: Whisper.modelURL(self.settings.sttModel))
-                        self.log("voice: speech model loaded from \(Whisper.modelURL(self.settings.sttModel).path)")
+                        self.whisper = try Whisper(model: Whisper.modelURL(use.id))
+                        self.whisperID = use.id
+                        self.log("voice: speech model loaded from \(Whisper.modelURL(use.id).path)")
                     }
                     let l = self.listener ?? Listener(whisper: self.whisper!)
-                    l.onText = { t in Task { @MainActor in self.send(t) } }
+                    l.onText = { t in Task { @MainActor in self.hear(t, final: true); self.send(t) } }
+                    l.onPartial = { t in Task { @MainActor in self.hear(t, final: false) } }
                     l.onLevel = { v in Task { @MainActor in self.speakingLevel = v } }
                     l.onSpeaking = { s in Task { @MainActor in withAnimation(Motion.quick) { self.userSpeaking = s } } }
-                    try l.start()
+                    if let recording { try self.play(recording, into: l) } else { try l.start() }
                     self.listener = l
-                    self.log("voice: listening with \(Whisper.modelURL(self.settings.sttModel).path)")
+                    self.log("voice: listening with \(use.id)")
                     withAnimation(Motion.quick) { self.voiceMode = true; self.muted = false; if !self.working { self.status = "Listening" } }
                 } catch { self.show(reply: "Voice unavailable: \(error.localizedDescription)") }
             }
+        }
+    }
+
+    /// Plays a recording into the listener in real time, 0.1 s at a time, then a second of silence to end the utterance.
+    private func play(_ url: URL, into l: Listener) throws {
+        let f = try AVAudioFile(forReading: url)
+        guard let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)) else { return }
+        try f.read(into: buf)
+        let raw = Array(UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength)))
+        let samples = Bench.resample(raw, from: Int(f.processingFormat.sampleRate)) + [Float](repeating: 0, count: 16000)
+        for (i, start) in stride(from: 0, to: samples.count, by: 1600).enumerated() {
+            let chunk = Array(samples[start..<min(start + 1600, samples.count)])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1 * Double(i)) { l.feed(chunk) }
         }
     }
 
@@ -189,12 +232,53 @@ final class AppModel: ObservableObject {
         withAnimation(Motion.quick) { voiceMode = false; speakingLevel = 0; userSpeaking = false; if !working { status = "Ready" } }
         // Free Whisper after 2 idle minutes.
         unloadVoice?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.listener = nil; self?.whisper = nil }
+        let w = DispatchWorkItem { [weak self] in self?.listener = nil; self?.whisper = nil; self?.whisperID = nil }
         unloadVoice = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: w)
     }
 
+    func releaseVoice() { listener?.stop(); listener = nil; whisper = nil; whisperID = nil }
+
     func toggleMute() { muted.toggle(); listener?.setMuted(muted) }
+
+    /// Live transcript under the pill: drafts while you talk, then the final words for a moment.
+    func hear(_ text: String, final: Bool) {
+        log(final ? "heard(\(text))" : "hearing(\(text))")
+        withAnimation(Motion.quick) { heard = text }
+        heardHide?.cancel()
+        let w = DispatchWorkItem { [weak self] in withAnimation(Motion.menu) { self?.heard = "" } }
+        heardHide = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + (final ? 2.5 : 4), execute: w)
+    }
+
+    // MARK: Downloads (speech models and the voice), with progress for Settings
+
+    func download(_ m: WhisperModel) {
+        guard downloads[m.id] == nil, !m.installed else { return }
+        fetch(m.id, "the \(m.name) speech model") { progress in try await Download.fetch(m.url, to: m.file, progress: progress) }
+    }
+
+    func downloadVoice() {
+        guard downloads["kokoro"] == nil else { return }
+        fetch("kokoro", "the voice") { progress in try await Kokoro.download(progress: progress) }
+    }
+
+    private func fetch(_ key: String, _ what: String, _ job: @escaping (@escaping @Sendable (Double) -> Void) async throws -> Void) {
+        downloads[key] = 0; downloadError = ""
+        log("download: \(key) started")
+        Task {
+            do {
+                try await job { p in Task { @MainActor in if self.downloads[key] != nil { self.downloads[key] = p } } }
+                log("download: \(key) done")
+                if key == "kokoro" { speaker.unload() }
+            } catch {
+                log("download: \(key) failed: \(error.localizedDescription)")
+                downloadError = "Couldn't download \(what): \(error.localizedDescription)"
+            }
+            downloads[key] = nil
+            applySettings()   // switches to a newly downloaded speech model
+        }
+    }
 
     private func scheduleTTSUnload() {
         unloadTTS?.cancel()
@@ -207,15 +291,15 @@ final class AppModel: ObservableObject {
     func overlayClosed() {
         if voiceMode { stopListening() }
         agent.endSession()   // a new session starts fresh; only remembered preferences carry over
-        withAnimation(Motion.quick) { working = false; status = "Ready"; replies = []; replySize = 15; textColor = .white; labelBackground = .clear }
+        withAnimation(Motion.quick) { working = false; status = "Ready"; title = nil; heard = ""; replies = []; replySize = 15; textColor = .white; labelBackground = .clear }
         overlayVisible = false
     }
 
     /// `--demo`: plays a scripted session through the real event path (screenshots, UI tests; no model or permissions needed).
     func demo() {
         let steps: [(Double, AgentEvent)] = [
-            (0.3, .working(true)), (0.3, .status("Working")),
-            (1.0, .status("Make a title slide")),
+            (0.3, .working(true)),
+            (1.0, .title("Make a title slide")),
             (1.2, .say("Opening Keynote for your title slide.")),
             (1.6, .annotate(Annotation(id: 9001, kind: .label, points: [CGPoint(x: 520, y: 330)], text: "Title goes here"))),
             (1.9, .annotate(Annotation(id: 9002, kind: .arrow, points: [CGPoint(x: 700, y: 380), CGPoint(x: 860, y: 520)]))),

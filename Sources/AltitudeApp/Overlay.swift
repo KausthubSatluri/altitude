@@ -147,6 +147,7 @@ struct OverlayView: View {
                 orb.zIndex(1)
                 pill
             }
+            if !model.heard.isEmpty { Transcript(text: model.heard).transition(.opacity.combined(with: .offset(y: -6))) }
             if let q = model.confirmQuestion { ConfirmCard(question: q).transition(.opacity.combined(with: .offset(y: -6))) }
             if !model.replies.isEmpty { Replies().transition(.opacity.combined(with: .offset(y: -6))) }
         }
@@ -154,6 +155,7 @@ struct OverlayView: View {
         .fixedSize()
         .animation(Motion.menu, value: model.replies)
         .animation(Motion.menu, value: model.confirmQuestion)
+        .animation(Motion.menu, value: model.heard.isEmpty)
         .onHover { h in withAnimation(Motion.quick) { hovering = h } }
         .onAppear { controller.focusField = { withAnimation(Motion.menu) { typing = true } } }
         .onChange(of: fieldFocused) { _, f in if !f && draft.isEmpty { withAnimation(Motion.menu) { typing = false } } }
@@ -180,11 +182,16 @@ struct OverlayView: View {
         }
     }
 
+    /// A running task shows its title ("Working" until the model names it) unless a moment needs saying
+    /// ("Retrying", "Need a hand here"); otherwise Listening / Ready / Stopped.
+    var pillText: String { model.working && model.status == "Working" ? (model.title ?? "Working") : model.status }
+
     var pill: some View {
         HStack(spacing: 6) {
             Group {
                 if typing {
-                    TextField("", text: $draft, prompt: Text("What should Altitude do?").foregroundStyle(Palette.muted))
+                    // While a task runs, its title stands in for the placeholder: you see it and can still type to steer.
+                    TextField("", text: $draft, prompt: model.working ? Text(pillText).foregroundStyle(Palette.text) : Text("What should Altitude do?").foregroundStyle(Palette.muted))
                         .textFieldStyle(.plain)
                         .focused($fieldFocused)
                         .onSubmit { model.send(draft); draft = "" }
@@ -193,7 +200,7 @@ struct OverlayView: View {
                         .onAppear { fieldFocused = true }
                         .accessibilityLabel("Instruction")
                 } else {
-                    Text(model.status)
+                    Text(pillText)
                         .contentTransition(.interpolate)
                         .lineLimit(1)
                         .foregroundStyle(Palette.text)
@@ -216,8 +223,22 @@ struct OverlayView: View {
         .overlay(Capsule().strokeBorder(Palette.hairline))
         .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         .animation(Motion.menu, value: model.working)
-        .animation(Motion.quick, value: model.status)
+        .animation(Motion.quick, value: pillText)
         .onTapGesture { controller.focusTyping() }
+    }
+}
+
+/// What you're saying, live: drafts while you talk, then the final words for a moment.
+struct Transcript: View {
+    let text: String
+    var body: some View {
+        WrapWidth(max: 380) {
+            Text(text).font(.system(size: 13)).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Palette.hairline))
+        .accessibilityLabel("You said: \(text)")
     }
 }
 

@@ -67,7 +67,7 @@ public enum Bench {
 
         // TTS
         var spoken: [Float] = [], rate = 24000
-        let phrase = "Opening Safari and searching for flights to Tokyo."
+        let phrase = ProcessInfo.processInfo.environment["ALTITUDE_BENCH_PHRASE"] ?? "Opening Safari and searching for flights to Tokyo."
         if let (k, load) = try? time({ try Kokoro() }) {
             row("tts_load_ms", ms(load))
             let (s1, t1) = time { k.synthesize(phrase, voice: settings.ttsVoice, speed: settings.ttsSpeed) }
@@ -80,19 +80,21 @@ public enum Bench {
         } else { row("tts", "Kokoro model missing in \(Paths.models.path)/kokoro") }
 
         // STT, fed with the TTS audio: a full local round trip.
-        for name in [settings.sttModel] {
+        // Every speech model on this Mac (the picker's recommendation is based on these numbers).
+        for model in WhisperModel.all where model.installed {
+            let name = model.id
             guard let (w, load) = try? time({ try Whisper(model: Whisper.modelURL(name)) }) else { row("stt", "missing \(name)"); continue }
             row("stt_model", name)
-            row("stt_load_ms", ms(load))
+            row("stt_load_ms \(name)", ms(load))
             if !spoken.isEmpty {
                 let audio = resample(spoken, from: rate)
                 _ = w.transcribe(Array(audio.prefix(16000)))   // warm Metal kernels
                 let (text, t) = time { w.transcribe(audio) }
-                row("stt_ms (\(String(format: "%.1f", Double(audio.count) / 16000)) s audio)", ms(t))
-                row("stt_text", text)
-                row("stt_word_accuracy", String(format: "%.2f", wordAccuracy(phrase, text)))
+                row("stt_ms \(name) (\(String(format: "%.1f", Double(audio.count) / 16000)) s audio)", ms(t))
+                row("stt_text \(name)", text)
+                row("stt_word_accuracy \(name)", String(format: "%.2f", wordAccuracy(phrase, text)))
             }
-            row("rss_after_stt_mb", Int(rssMB()))
+            row("rss_after_stt_mb \(name)", Int(rssMB()))
         }
 
         // First token from the planner model, when one is reachable.

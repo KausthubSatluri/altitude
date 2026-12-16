@@ -162,7 +162,7 @@ transcribed locally with whisper.cpp. The full timestamped transcript with UI no
 - S6. Arrange windows into halves, quarters and exact splits on request.
 - S7. Speak replies aloud (Skydive cannot; Altitude uses bundled Kokoro).
 - S8. Interleave several standing tasks in one session.
-- S9. Act on a second display. (Not yet in Altitude: it captures the main display only.)
+- S9. Act on a second display. (Altitude 1.1 works on the display under the pointer.)
 
 ## Our design (Altitude)
 

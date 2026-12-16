@@ -3,13 +3,14 @@ import Carbon.HIToolbox
 import SwiftUI
 
 struct SettingsView: View {
+    @AppStorage("settingsTab") private var tab = "general"
     var body: some View {
-        TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-            ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }
-            VoiceSettings().tabItem { Label("Voice", systemImage: "waveform") }
+        TabView(selection: $tab) {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag("general")
+            ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }.tag("models")
+            VoiceSettings().tabItem { Label("Voice", systemImage: "waveform") }.tag("voice")
         }
-        .frame(width: 560, height: 480)
+        .frame(width: 560, height: 600)
         .tint(Palette.accent)
     }
 }
@@ -31,6 +32,10 @@ struct GeneralSettings: View {
                 Picker("Mouse speed", selection: $model.settings.actionSpeed) {
                     Text("Deliberate").tag(ActionSpeed.deliberate); Text("Balanced").tag(ActionSpeed.balanced); Text("Fast").tag(ActionSpeed.fast)
                 }
+                Picker("Drawings on screen", selection: $model.settings.drawings) {
+                    Text("Only when helpful").tag(DrawMode.helpful); Text("Off").tag(DrawMode.off)
+                }
+                Text("Arrows, circles, labels and checklists, for “where is…” and “show me how” requests.").font(.caption).foregroundStyle(.secondary)
                 Toggle("Listen when Altitude opens (click it to type instead)", isOn: $model.settings.autoListen)
                 Toggle("Keep focus in Altitude (type while it controls your apps)", isOn: $model.settings.keepFocus)
             }
@@ -144,46 +149,92 @@ struct ModelsSettings: View {
 
 struct VoiceSettings: View {
     @EnvironmentObject var model: AppModel
-    @State private var downloading = false
-    @State private var downloadError = ""
-    @State private var voiceInstalled = Kokoro.installed
+    private let recommended = WhisperModel.recommended()
 
-    func download() {
-        downloading = true; downloadError = ""
-        Task {
-            do { try await Kokoro.download(); voiceInstalled = true; model.settings.ttsEnabled = true }
-            catch { downloadError = error.localizedDescription }
-            downloading = false
-        }
-    }
     var body: some View {
         Form {
-            Section("Speech to text (local Whisper, English)") {
-                Picker("Model", selection: $model.settings.sttModel) {
-                    Text("base.en q5_1 (57 MB, fastest)").tag("ggml-base.en-q5_1.bin")
-                    Text("small.en q5_1 (190 MB, more accurate)").tag("ggml-small.en-q5_1.bin")
+            Section {
+                ForEach(WhisperModel.all) { m in SpeechModelRow(m: m, recommended: m == recommended) }
+                let use = WhisperModel.resolve(model.settings.sttModel)
+                let chosen = WhisperModel.all.first { $0.id == model.settings.sttModel } ?? recommended
+                if use != chosen {
+                    Text("Using \(use.name) until \(chosen.name) is downloaded.").font(.caption).foregroundStyle(.secondary)
                 }
-                Text("Each pause in your speech is transcribed and sent at once, so Altitude starts before you finish.").font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Speech recognition (Whisper, runs on this Mac)")
+            } footer: {
+                Text("Recommended for this Mac (\(WhisperModel.chip), \(WhisperModel.ramGB) GB). What you say appears under Altitude as you talk.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Spoken replies (local Kokoro)") {
-                Toggle("Speak replies aloud", isOn: $model.settings.ttsEnabled)
-                if voiceInstalled {
-                    Stepper("Voice: \(model.settings.ttsVoice)", value: $model.settings.ttsVoice, in: 0...10)
-                    Slider(value: $model.settings.ttsSpeed, in: 0.8...1.6) { Text("Speed") }
-                    Button("Preview") { model.speaker.say("I found three flights under four hundred dollars.") }
-                } else {
-                    HStack {
-                        Button(downloading ? "Downloading…" : "Download voice (150 MB)") { download() }.disabled(downloading)
-                        Text(downloadError).font(.caption).foregroundStyle(.red).lineLimit(2)
+            Section("Spoken replies (Kokoro, runs on this Mac)") {
+                Toggle("Speak replies aloud", isOn: $model.settings.speakReplies)
+                    .onChange(of: model.settings.speakReplies) { _, on in if on && !Kokoro.installed { model.downloadVoice() } }
+                if let p = model.downloads["kokoro"] {
+                    ProgressView(value: p) { Text("Downloading the voice… \(Int(p * 100))%").font(.caption) }
+                } else if Kokoro.installed {
+                    let voices = Kokoro.englishVoices()
+                    Picker("Voice", selection: Binding(get: { Kokoro.voice(model.settings.ttsVoice) }, set: { model.settings.ttsVoice = $0 })) {
+                        ForEach(voices, id: \.id) { v in Text(v.name).tag(v.id) }
                     }
-                    Text("Runs on this Mac. Nothing you hear is sent anywhere.").font(.caption).foregroundStyle(.secondary)
+                    if voices.count < 10 {
+                        Button("Get all 28 voices (130 MB)") { model.downloadVoice() }
+                    }
+                    Slider(value: $model.settings.ttsSpeed, in: 0.8...1.6) { Text("Speed") }
+                    Button("Preview") { model.speaker.say("Hi, I'm Altitude. I found three flights under four hundred dollars.") }
+                } else {
+                    Button("Download voice (130 MB)") { model.downloadVoice() }
+                    Text("Replies are shown on screen until the voice is downloaded. Nothing you hear is sent anywhere.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            if !model.downloadError.isEmpty {
+                Text(model.downloadError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
         }
         .formStyle(.grouped)
     }
 }
 
+/// One speech model: pick it, download it (with progress), see which one is recommended for this Mac.
+struct SpeechModelRow: View {
+    @EnvironmentObject var model: AppModel
+    let m: WhisperModel
+    let recommended: Bool
+
+    var selected: Bool { model.settings.sttModel == m.id || (model.settings.sttModel.isEmpty && recommended) }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(selected ? Palette.accent : Palette.muted)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(m.name)
+                    if recommended {
+                        Text("Recommended").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.accent)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Capsule().strokeBorder(Palette.accent.opacity(0.5)))
+                    }
+                }
+                Text("\(m.megabytes) MB · \(m.note)").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let p = model.downloads[m.id] {
+                ProgressView(value: p).frame(width: 80)
+                Text("\(Int(p * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+            } else if !m.installed {
+                Button("Download") { model.download(m) }.controlSize(.small)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.settings.sttModel = recommended ? "" : m.id
+            if !m.installed { model.download(m) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
 
 /// Click, then press a key combination with at least one of ⌃ ⌥ ⌘. Esc cancels.
 struct ShortcutRecorder: View {
