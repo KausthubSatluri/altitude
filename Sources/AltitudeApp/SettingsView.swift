@@ -149,18 +149,30 @@ struct ModelsSettings: View {
 
 struct VoiceSettings: View {
     @EnvironmentObject var model: AppModel
-    @AppStorage("appleSpeech") private var appleSpeech = true
+    @AppStorage("sttEngine") private var engine = SpeechEngine.parakeet.rawValue
     private let recommended = WhisperModel.recommended()
 
     var body: some View {
         Form {
             Section {
-                Toggle("Live transcription with Apple speech", isOn: $appleSpeech)
-                    .onChange(of: appleSpeech) { _, _ in model.releaseVoice() }
+                Picker("Speech engine", selection: $engine) {
+                    ForEach(SpeechEngine.allCases, id: \.rawValue) { e in Text(e.title).tag(e.rawValue) }
+                }
+                .onChange(of: engine) { _, new in
+                    model.releaseVoice()
+                    if new == SpeechEngine.parakeet.rawValue { model.downloadParakeet() }
+                }
+                if engine == SpeechEngine.parakeet.rawValue {
+                    if let p = model.downloads["parakeet"] {
+                        ProgressView(value: p) { Text("Downloading Parakeet… \(Int(p * 100))%").font(.caption) }
+                    } else if !Parakeet.installed {
+                        Button("Download Parakeet (\(Parakeet.megabytes) MB)") { model.downloadParakeet() }
+                    }
+                }
             } header: {
-                Text("Speed")
+                Text("Speech engine (all run on this Mac)")
             } footer: {
-                Text("Transcribes on this Mac while you talk, so Altitude can act about a second sooner. Needs macOS 26 and the English dictation model. Whisper below is used when this is off or unavailable.")
+                Text("Parakeet: most accurate and fast. Apple live speech: transcribes while you talk (macOS 26). Whisper: the models below. Altitude keeps a small Whisper model as a backup.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {

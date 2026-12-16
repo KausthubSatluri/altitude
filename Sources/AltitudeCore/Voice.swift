@@ -213,6 +213,9 @@ public final class Listener: @unchecked Sendable {
         }
     }
 
+    /// Local SkyDive: Parakeet, when loaded, transcribes the turn (and the live drafts) instead of Whisper.
+    public var parakeet: Parakeet?
+
     public init(whisper: Whisper) { self.whisper = whisper }
 
     public static func requestPermission(_ done: @escaping @Sendable (Bool) -> Void) {
@@ -261,7 +264,7 @@ public final class Listener: @unchecked Sendable {
         reset()
         onSpeaking?(false)
         guard audio.count > 16000 * 3 / 10 else { return }
-        if text.isEmpty { text = whisper.transcribe(audio) }   // no live recognizer, or it heard nothing
+        if text.isEmpty { text = parakeet?.transcribe(audio) ?? whisper.transcribe(audio) }   // no live recognizer, or it heard nothing
         if !text.isEmpty { onText?(text) }
     }
 
@@ -305,7 +308,7 @@ public final class Listener: @unchecked Sendable {
                 partialBusy = true; partialAt = segment.count
                 let audio = segment, id = utterance
                 partialQueue.async {
-                    let text = self.whisper.transcribe(audio, draft: true)
+                    let text = self.parakeet?.transcribe(audio) ?? self.whisper.transcribe(audio, draft: true)
                     self.queue.async {
                         self.partialBusy = false
                         guard id == self.utterance, !text.isEmpty else { return }

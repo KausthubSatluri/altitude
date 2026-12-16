@@ -47,7 +47,13 @@ func readWAV(_ path: String) throws -> [Float] {
 func hear() throws {
     let a = CommandLine.arguments
     let l = Listener(whisper: try Whisper(model: Whisper.modelURL(a[2])))
-    // ALTITUDE_LIVE=1: use Apple's live on-device recognizer, as the app does by default.
+    // ALTITUDE_PARAKEET=1: transcribe with Parakeet (the app's default engine).
+    if ProcessInfo.processInfo.environment["ALTITUDE_PARAKEET"] == "1" {
+        let t0 = Date()
+        l.parakeet = try Parakeet()
+        print(String(format: "(Parakeet loaded in %.2f s)", Date().timeIntervalSince(t0)))
+    }
+    // ALTITUDE_LIVE=1: use Apple's live on-device recognizer.
     if ProcessInfo.processInfo.environment["ALTITUDE_LIVE"] == "1" {
         final class Box: @unchecked Sendable { var t: LiveTranscriber? }
         let box = Box(), ready = DispatchSemaphore(value: 0)

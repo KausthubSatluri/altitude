@@ -36,6 +36,12 @@ final class AppModel: ObservableObject {
     private(set) var agent: Agent!
     private var listener: Listener?
     private var whisper: Whisper?
+    private var parakeet: Parakeet?
+    /// Whisper model the listener should hold: the chosen one for the Whisper engine, else the small built-in
+    /// backup (Parakeet and Apple speech do the real work, so the 547 MB Turbo model isn't loaded).
+    private var expectedWhisper: WhisperModel {
+        SpeechEngine.current == .whisper ? WhisperModel.resolve(settings.sttModel) : WhisperModel.bundled
+    }
     private var unloadVoice: DispatchWorkItem?
     private var unloadTTS: DispatchWorkItem?
     private var replyHide: DispatchWorkItem?
@@ -54,9 +60,10 @@ final class AppModel: ObservableObject {
     func applySettings() {
         speaker.voice = settings.ttsVoice; speaker.speed = settings.ttsSpeed; speaker.enabled = settings.speakReplies
         // A different speech model was picked (or finished downloading): load it next time, or now if listening.
-        if whisperID != nil, whisperID != WhisperModel.resolve(settings.sttModel).id {
+        let parakeetArrived = SpeechEngine.current == .parakeet && Parakeet.installed && parakeet == nil && listener != nil
+        if parakeetArrived || (whisperID != nil && whisperID != expectedWhisper.id) {
             let listening = voiceMode
-            listener?.stop(); listener = nil; whisper = nil; whisperID = nil
+            listener?.stop(); listener = nil; whisper = nil; whisperID = nil; parakeet = nil
             if listening { startListening() }
         }
         agent?.settings = settings
@@ -188,30 +195,47 @@ final class AppModel: ObservableObject {
                 self.log("voice: permission \(ok)")
                 guard ok || recording != nil else { self.show(reply: "Microphone access is off. Turn it on in System Settings > Privacy & Security > Microphone."); return }
                 do {
-                    let use = WhisperModel.resolve(self.settings.sttModel)
+                    let engine = SpeechEngine.current
+                    let use = self.expectedWhisper
                     let wanted = WhisperModel.all.first { $0.id == self.settings.sttModel } ?? WhisperModel.recommended()
-                    if !wanted.installed && self.downloads[wanted.id] == nil {
+                    if engine == .parakeet && !Parakeet.installed && self.downloads["parakeet"] == nil {
+                        self.show(reply: "Getting the Parakeet speech model (\(Parakeet.megabytes) MB). Using Whisper until it's ready.")
+                        self.downloadParakeet()
+                    }
+                    if engine == .whisper && !wanted.installed && self.downloads[wanted.id] == nil {
                         // Better model for this Mac not here yet: fetch it in the background and listen with what's on disk.
                         self.show(reply: "Getting the \(wanted.name) speech model (\(wanted.megabytes) MB). Using \(use.name) until it's ready.")
                         self.download(wanted)
                     }
-                    if self.whisper == nil {
+                    if self.whisper == nil || self.whisperID != use.id {
+                        self.listener?.stop(); self.listener = nil   // the listener holds the old model
                         self.whisper = try Whisper(model: Whisper.modelURL(use.id))
                         self.whisperID = use.id
                         self.log("voice: speech model loaded from \(Whisper.modelURL(use.id).path)")
                     }
                     let l = self.listener ?? Listener(whisper: self.whisper!)
-                    // Local SkyDive: live on-device transcription (Apple) when available and not turned off in Settings.
-                    if UserDefaults.standard.object(forKey: "appleSpeech") as? Bool ?? true {
+                    // Local SkyDive: the speech engine picked in Settings > Voice.
+                    switch engine {
+                    case .parakeet:
+                        if Parakeet.installed && self.parakeet == nil {
+                            let t0 = Date()
+                            self.parakeet = try Parakeet()
+                            self.log(String(format: "voice: Parakeet loaded in %.2f s", Date().timeIntervalSince(t0)))
+                        }
+                        l.parakeet = self.parakeet; l.live = nil
+                    case .apple:
+                        l.parakeet = nil
                         if l.live == nil { l.live = await AppleSpeech.make() }
-                    } else { l.live = nil }
+                    case .whisper:
+                        l.parakeet = nil; l.live = nil
+                    }
                     l.onText = { t in Task { @MainActor in self.hear(t, final: true); self.send(t) } }
                     l.onPartial = { t in Task { @MainActor in self.hear(t, final: false) } }
                     l.onLevel = { v in Task { @MainActor in self.speakingLevel = v } }
                     l.onSpeaking = { s in Task { @MainActor in withAnimation(Motion.quick) { self.userSpeaking = s } } }
                     if let recording { try self.play(recording, into: l) } else { try l.start() }
                     self.listener = l
-                    self.log("voice: listening with \(l.live != nil ? "Apple live speech (Whisper \(use.id) as fallback)" : use.id)")
+                    self.log("voice: listening with \(l.parakeet != nil ? "Parakeet" : l.live != nil ? "Apple live speech" : use.id) (backup: Whisper \(use.id))")
                     withAnimation(Motion.quick) { self.voiceMode = true; self.muted = false; if !self.working { self.status = "Listening" } }
                 } catch { self.show(reply: "Voice unavailable: \(error.localizedDescription)") }
             }
@@ -236,12 +260,12 @@ final class AppModel: ObservableObject {
         withAnimation(Motion.quick) { voiceMode = false; speakingLevel = 0; userSpeaking = false; if !working { status = "Ready" } }
         // Free Whisper after 2 idle minutes.
         unloadVoice?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.listener = nil; self?.whisper = nil; self?.whisperID = nil }
+        let w = DispatchWorkItem { [weak self] in self?.listener = nil; self?.whisper = nil; self?.whisperID = nil; self?.parakeet = nil }
         unloadVoice = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: w)
     }
 
-    func releaseVoice() { listener?.stop(); listener = nil; whisper = nil; whisperID = nil }
+    func releaseVoice() { listener?.stop(); listener = nil; whisper = nil; whisperID = nil; parakeet = nil }
 
     func toggleMute() { muted.toggle(); listener?.setMuted(muted) }
 
@@ -264,6 +288,11 @@ final class AppModel: ObservableObject {
     func download(_ m: WhisperModel) {
         guard downloads[m.id] == nil, !m.installed else { return }
         fetch(m.id, "the \(m.name) speech model") { progress in try await Download.fetch(m.url, to: m.file, progress: progress) }
+    }
+
+    func downloadParakeet() {
+        guard downloads["parakeet"] == nil, !Parakeet.installed else { return }
+        fetch("parakeet", "the Parakeet speech model") { progress in try await Parakeet.download(progress: progress) }
     }
 
     func downloadVoice() {
