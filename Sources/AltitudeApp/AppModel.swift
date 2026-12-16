@@ -214,13 +214,13 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Plays a recording into the listener in real time, 0.1 s at a time, then a second of silence to end the utterance.
+    /// Plays a recording into the listener in real time, 0.1 s at a time, then 3 s of silence to end the turn.
     private func play(_ url: URL, into l: Listener) throws {
         let f = try AVAudioFile(forReading: url)
         guard let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)) else { return }
         try f.read(into: buf)
         let raw = Array(UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength)))
-        let samples = Bench.resample(raw, from: Int(f.processingFormat.sampleRate)) + [Float](repeating: 0, count: 16000)
+        let samples = Bench.resample(raw, from: Int(f.processingFormat.sampleRate)) + [Float](repeating: 0, count: 16000 * 3)
         for (i, start) in stride(from: 0, to: samples.count, by: 1600).enumerated() {
             let chunk = Array(samples[start..<min(start + 1600, samples.count)])
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1 * Double(i)) { l.feed(chunk) }
@@ -241,14 +241,18 @@ final class AppModel: ObservableObject {
 
     func toggleMute() { muted.toggle(); listener?.setMuted(muted) }
 
-    /// Live transcript under the pill: drafts while you talk, then the final words for a moment.
+    /// The send button / Return while you talk: your turn ends now. Esc: what you said this turn is dropped.
+    func finishTurn() { log("voice: send pressed"); listener?.finish() }
+    func discardTurn() { log("voice: turn discarded"); listener?.discard(); withAnimation(Motion.quick) { heard = "" } }
+
+    /// Live transcript under the pill: drafts while you talk (shown only, never acted on), then the final words.
     func hear(_ text: String, final: Bool) {
         log(final ? "heard(\(text))" : "hearing(\(text))")
         withAnimation(Motion.quick) { heard = text }
         heardHide?.cancel()
         let w = DispatchWorkItem { [weak self] in withAnimation(Motion.menu) { self?.heard = "" } }
         heardHide = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + (final ? 2.5 : 4), execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (final ? 2.5 : 10), execute: w)   // a draft stays through your pauses
     }
 
     // MARK: Downloads (speech models and the voice), with progress for Settings

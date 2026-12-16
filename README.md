@@ -91,8 +91,12 @@ Releases and local builds share one signature, so updates keep your permissions.
 ### Voice
 
 When you open Altitude with the shortcut, it starts listening; **click the pill to type instead**. Turn that off in
-Settings › General › "Listen when Altitude opens". What you say shows up under the pill **as you talk**, and each
-pause sends it, so Altitude can start before you finish.
+Settings › General › "Listen when Altitude opens". What you say shows up under the pill **as you talk**, but nothing
+happens until you've finished: Altitude waits for a clear pause (about 1.6 s, longer if your words trail off with "and",
+"um" or a comma), or press **Return** or the **↑** button next to the transcript to send right away. Short pauses,
+filler words and corrections ("open Calculator, no wait, TextEdit") stay in the same request. **Esc** while you talk
+throws the request away. The words it acts on come from a second, careful pass over your whole recording, with
+punctuation.
 
 Speech recognition is Whisper, running on your Mac (on the GPU on Apple silicon). Pick the model in **Settings › Voice**:
 
@@ -106,7 +110,7 @@ Speech recognition is Whisper, running on your Mac (on the GPU on Apple silicon)
 
 The **Recommended** tag is chosen from your Mac's chip and memory, and that's the default. Models download when you pick
 them, or the first time you talk, with a progress bar in Settings; until then Altitude listens with the best model it
-already has. On an M4, a 3–7 second command takes about 0.07 s (Base), 0.2–0.3 s (Small) or 1 s (Turbo) to transcribe.
+already has. On an M4, the final pass over a 3–15 second request takes about 0.3–0.5 s (Small) or 1 s (Turbo).
 
 **Altitude talks back.** Replies are spoken aloud by Kokoro, also on your Mac. It's on by default; turn it off with
 **Speak replies aloud** in Settings › Voice, where you also pick one of 28 voices (American and British, female and male)
@@ -117,7 +121,8 @@ and the speed. The voice (130 MB) downloads the first time it's needed; until th
 | Action | How |
 |---|---|
 | Open or close Altitude | **⌥Space** (change it in Settings), the Dock icon, or the button in the main window |
-| Talk | just start speaking: Altitude listens as soon as it opens |
+| Talk | just start speaking: Altitude listens as soon as it opens, and acts when you pause or press **Return** |
+| Cancel what you're saying | **Esc** while you talk |
 | Type a request | click the status pill (or the orb), or **⌘L** |
 | Switch between voice and typing | **⌘D** |
 | Steer | send a new instruction while it works |
@@ -137,10 +142,15 @@ to it; replies appear under it as dark capsules and stay a few seconds. Things t
   draws when it helps like this, never to narrate its own clicks; turn drawings off in Settings › General.
 - **Keep going:** "play this game until it's over", "keep checking the page and tell me when it says shipped". Long
   and looping tasks keep looking and acting until the goal is reached or you stop them (Stop button, **Esc Esc** or
-  **⌘.**). Before ending a long task, Altitude takes one more look to make sure it's really done.
+  **⌘.**). Altitude writes itself a short plan for multi-step tasks, checks the screen after each action before going
+  on, and before ending a long task takes one more look to make sure it's really done.
 
-**When something fails.** If a model call fails (the CLI or API errors, times out or sends nothing), Altitude retries
-once. If it fails twice in a row, it stops the task and shows why ("Stopped: the model failed twice in a row. …").
+**When something fails.** If a model call fails (the CLI or API errors or times out), Altitude retries once. If it fails
+twice in a row, it stops the task and shows why ("Stopped: the model failed twice in a row. …"). Each reply is read in
+full and every action is checked (known action, right arguments, coordinates on the screen) before anything runs. A
+reply that is empty, cut off, plain text or holds an action it can't run is sent back to the model with what was wrong;
+if that keeps happening, the task stops with the reason instead of going quiet. Actions that fail while running (an app
+that doesn't exist, a window that can't be moved) are reported to the model on the next step so it can adjust.
 
 **Passwords stay yours.** Altitude never types into a password field: it asks you to type it, then carries on.
 On a Mac with two displays, it works on the display your pointer is on.

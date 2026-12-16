@@ -118,8 +118,10 @@ final class OverlayController: NSObject, NSWindowDelegate {
     private func handleKey(_ e: NSEvent) -> NSEvent? {
         let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if mods == .command, e.charactersIgnoringModifiers == "d" { model.toggleVoice(); return nil }
+        if e.keyCode == 53, model.userSpeaking { model.discardTurn(); return nil }
         if e.keyCode == 53 { escPressed(); return e }
         if e.keyCode == 36, model.confirmQuestion != nil, e.window == panel { model.confirm(true); return nil }
+        if e.keyCode == 36, model.userSpeaking, e.window == panel { model.finishTurn(); return nil }
         return e
     }
 
@@ -147,7 +149,9 @@ struct OverlayView: View {
                 orb.zIndex(1)
                 pill
             }
-            if !model.heard.isEmpty { Transcript(text: model.heard).transition(.opacity.combined(with: .offset(y: -6))) }
+            if !model.heard.isEmpty {
+                Transcript(text: model.heard, pending: model.userSpeaking) { model.finishTurn() }.transition(.opacity.combined(with: .offset(y: -6)))
+            }
             if let q = model.confirmQuestion { ConfirmCard(question: q).transition(.opacity.combined(with: .offset(y: -6))) }
             if !model.replies.isEmpty { Replies().transition(.opacity.combined(with: .offset(y: -6))) }
         }
@@ -228,12 +232,24 @@ struct OverlayView: View {
     }
 }
 
-/// What you're saying, live: drafts while you talk, then the final words for a moment.
+/// What you're saying, live: drafts while you talk, then the final words for a moment. While your turn is open,
+/// a send button ends it now (or keep talking: a long pause ends it too).
 struct Transcript: View {
     let text: String
+    var pending = false
+    var send: () -> Void = {}
     var body: some View {
-        WrapWidth(max: 380) {
-            Text(text).font(.system(size: 13)).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+        HStack(alignment: .center, spacing: 8) {
+            WrapWidth(max: 380) {
+                Text(text).font(.system(size: 13)).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+            }
+            if pending {
+                Button(action: send) {
+                    Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.onPrimary)
+                        .frame(width: 16, height: 16).background(Circle().fill(Palette.primaryFill))
+                }
+                .buttonStyle(.plain).accessibilityLabel("Send now")
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(.regularMaterial))

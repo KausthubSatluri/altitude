@@ -58,6 +58,23 @@ Regression checks in this round: window layout ("TextEdit left half, Calculator 
 bigger), confirmation/hand-off cards, guide-mode drawings, opening apps and links, typing, answering questions.
 Unit tests: **46 passed, 0 failed**.
 
+## Round 4: Altitude 1.1.1 (2026-12-16)
+
+Carbon's feedback on 1.1 (BRIEF-R4.md). Tested on this Mac (Apple M4, 24 GB, no microphone) in the installed app with
+the Claude Code CLI on **haiku**, real clicks, event logs and screenshots. Spoken requests are Kokoro recordings with real
+pauses, fed through the same listener the mic uses (`--hear`), and replayed in real time by `altitude-tests hear`.
+
+| # | Brief item | Cause found | Fix | Evidence |
+|---|---|---|---|---|
+| 1 | Acts before I finish talking | The listener ended an utterance after **0.55 s** of quiet and sent each piece to the agent as a new command (by design in 1.0: "start on the first clause"). Utterances were also cut at 15 s | Removed. One turn lasts until a clear pause (**1.6 s**, **2.6 s** when the words so far trail off with "and", "um", a comma or "…"), the **↑** button or **Return**. **Esc** while talking discards the turn. Drafts are display only. Cap raised to 90 s. Actions also run only after the model's whole reply is read and checked (1.1 ran them while the reply streamed in) | Replay "Open Calculator, [1.3 s] no wait, open TextEdit instead." → one turn; in the app TextEdit opened, Calculator never did. "Open Safari and [1.2 s] um [1.0 s] search for pancake recipes." → one turn, searched. Two requests 3 s apart → two turns. A 16 s request → one turn |
+| 2 | Bad transcription | The final text was each 0.55 s piece transcribed alone, greedy decoding | The final text is one pass over the **whole recording** with beam search (5), the chosen/recommended model (Turbo here) and a punctuated style prompt; drafts are dropped. Looping drafts ("No weight. No weight.") are collapsed on screen | Final texts: "Open Calculator. No wait, open TextEdit instead." / "Open Safari and search for pancake recipes." (filler gone) / the 16 s request word for word with commas. Final pass 1.0–1.2 s (Turbo), 0.3–0.5 s (Small). Speech end → request: 2.7 s for the 16 s request |
+| 3 | Tool calls fail sometimes | Invalid actions failed silently: `{"click":"abc"}`, coordinates as `{"x":..,"y":..}`, unknown key names (pressed nothing but reported success), unknown action names, `open` of a missing app, off-screen points (screen points instead of screenshot pixels). A cut-off reply had already run its first actions | Every action is checked before any runs (known action, argument shape, key name, point inside the screenshot). Common variants are accepted (`{"x","y"}`, numeric strings, `press`/`text`/`sleep` aliases, `{"type":..,"key":..}` in one object, `example.com` → https). A bad reply runs nothing; the error goes back to the model, **one retry**, then the task stops with the reason. Runtime failures (no such app, no window to move) are reported to the model next step | 12 new unit tests; scripted replays through the real loop: invalid → error fed back → retried → finished; invalid twice → "Stopped: the model kept sending actions I can't run (…)" |
+| 4 | Haiku stops mid-task | A reply that wasn't parseable JSON and didn't start with `{` counted as **done**, so the task ended. Empty replies counted as model failures (two ended the task). No nudge when a step did nothing. A question with done=false re-asked every step | Not-JSON, cut-off and empty replies are sent back with what was wrong (up to 2 retries); plain text twice is taken as the answer. A step with no action gets a nudge; three in a row stop with a reason. A question waits for the user. Tighter prompt for small models: numbered rules, `seen` (check the last result first), `plan` (shown back every step), batch only predictable actions, no narration in `say` | Seen live: mid-game Haiku sent a malformed reply → "reply not used… cut off or not valid JSON" → retried → won the game. Before/after on "grocery list, make the first line bold": 1.1 said done with **all** lines bold; 1.1.1 saw the wrong selection and bolded only "Milk" (screenshots). "Play until you win, at most three games": 3 full games, 15 moves, 2 min, stopped at the limit with the right score |
+
+Also verified with haiku: "numbers 1–12 then delete the even ones" (only odd left), "Riyadh's population, then
+Saudi Arabia's area" on Wikipedia (two answers), voice → Safari search. Unit tests: **72 passed, 0 failed** (was 46),
+including the scripted agent-loop replays (they take real screenshots; `--no-screen` skips them).
+
 ## Feature checklist (IDs from docs/research.md)
 
 | ID | Feature | Status | Notes |

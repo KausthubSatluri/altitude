@@ -31,9 +31,43 @@ func drafts() throws {
         let t0 = Date(); let text = w.transcribe(Array(s.prefix(n)), draft: true)
         print(String(format: "%.1fs %4.0fms  ", Double(n) / 16000, Date().timeIntervalSince(t0) * 1000) + text)
     }
-    print("final: " + w.transcribe(s))
+    let t0 = Date(); let final = w.transcribe(s)
+    print(String(format: "final (%.0f ms): ", Date().timeIntervalSince(t0) * 1000) + final)
 }
 if CommandLine.arguments.dropFirst().first == "draft", CommandLine.arguments.count >= 4 { try drafts(); exit(0) }   // Whisper is freed before exit
+
+// `altitude-tests hear <model file> <clip.wav | pause:seconds>...`: replays clips and pauses through the real Listener in
+// real time (as the microphone would deliver them) and prints each draft and each finished turn.
+func readWAV(_ path: String) throws -> [Float] {
+    let f = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+    let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length))!
+    try f.read(into: buf)
+    return Bench.resample(Array(UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength))), from: Int(f.processingFormat.sampleRate))
+}
+func hear() throws {
+    let a = CommandLine.arguments
+    let l = Listener(whisper: try Whisper(model: Whisper.modelURL(a[2])))
+    var audio: [Float] = []
+    for item in a[3...] {
+        if item.hasPrefix("pause:") { audio += [Float](repeating: 0, count: Int((Double(item.dropFirst(6)) ?? 1) * 16000)) }
+        else { audio += try readWAV(item) }
+    }
+    print(String(format: "(speech ends at %.1fs of audio)", Double(audio.count) / 16000))
+    audio += [Float](repeating: 0, count: 16000 * 4)
+    let t0 = Date()
+    final class Fed: @unchecked Sendable { var samples = 0 }
+    let fed = Fed()
+    let stamp = { String(format: "%5.1fs (audio %4.1fs) ", Date().timeIntervalSince(t0), Double(fed.samples) / 16000) }
+    l.onPartial = { print(stamp() + "draft: " + $0) }
+    l.onText = { print(stamp() + "TURN: " + $0) }
+    for start in stride(from: 0, to: audio.count, by: 1600) {
+        l.feed(Array(audio[start..<min(start + 1600, audio.count)]))
+        fed.samples = min(start + 1600, audio.count)
+        Thread.sleep(until: t0 + Double(fed.samples) / 16000)   // real time, without drift
+    }
+    Thread.sleep(forTimeInterval: 3)
+}
+if CommandLine.arguments.dropFirst().first == "hear", CommandLine.arguments.count >= 4 { try hear(); exit(0) }
 
 /// 16-bit mono PCM WAV.
 func writeWAV(_ s: [Float], rate: Int, to path: String) throws {
@@ -153,6 +187,16 @@ check(Kokoro.voice(999) == Kokoro.englishVoices().first?.id ?? 0, "unknown voice
 check(Bench.wordAccuracy("open safari now", "Open Safari, now.") == 1, "word accuracy exact")
 check(Bench.wordAccuracy("open safari now", "open safari") < 1, "word accuracy drop")
 
+// End of turn: generous, and longer when the words so far trail off. Nothing acts on a pause mid-sentence.
+check(Listener.endOfTurn(after: "Open Safari.", base: 1.6) == 1.6, "a finished sentence ends after the base pause")
+check(Listener.endOfTurn(after: "Open Safari and", base: 1.6) > 2.5, "a trailing 'and' waits longer")
+check(Listener.unfinished("Open Safari, um") && Listener.unfinished("search for,") && Listener.unfinished("open the..."), "fillers, commas and ellipses are unfinished")
+check(!Listener.unfinished("Search for pancake recipes.") && !Listener.unfinished(""), "a complete request is finished")
+check(Listener.defaultSilence >= 1.5, "default end-of-turn pause is at least 1.5 s")
+
+check(Whisper.collapseRepeats("Open calculator. No weight. No weight. No weight.") == "Open calculator. No weight.", "looping drafts collapse")
+check(Whisper.collapseRepeats("Open Safari and... Um...") == "Open Safari and... Um...", "drafts without repeats are unchanged")
+
 // Whisper hallucination filter.
 check(Whisper.clean(" [BLANK_AUDIO] ") == "", "blank audio filtered")
 check(Whisper.clean(" Click the blue button. ") == "Click the blue button.", "text kept")
@@ -187,6 +231,64 @@ do {
     }
     check(Screen.contentHash(image(dot: false)) == Screen.contentHash(image(dot: false)), "same screen, same hash")
     check(Screen.contentHash(image(dot: false)) != Screen.contentHash(image(dot: true)), "a 6x9 px change is detected")
+}
+
+
+// Model replies are read whole and every action is checked before any runs.
+do {
+    let r0 = Agent.review("", width: 1024, height: 576)
+    check(r0.problem != nil && !r0.invalid, "empty reply is rejected")
+    let cut = Agent.review(#"{"status":"Open","actions":[{"click":[10,2"#, width: 1024, height: 576)
+    check(cut.problem?.contains("cut off") == true && cut.actions.isEmpty, "a cut-off reply runs nothing")
+    check(Agent.review("Sure, I'll open Safari.", width: 1024, height: 576).prose, "plain text is flagged as prose")
+    let bad = Agent.review(#"{"actions":[{"open":"Notes"},{"click":"abc"}],"done":false}"#, width: 1024, height: 576)
+    check(bad.invalid && bad.problem?.contains("click needs 2 numbers") == true, "invalid click args are named")
+    let off = Agent.review(#"{"actions":[{"click":[1500,900]}]}"#, width: 1024, height: 576)
+    check(off.invalid && off.problem?.contains("outside the 1024x576") == true, "off-screenshot coordinates are rejected")
+    let ok = Agent.review(#"{"actions":[{"click":{"x":10,"y":20}},{"click":["5","6"]},{"press":"Return"},{"type":"hi","key":"return"},{"wait":"1"}],"done":false}"#, width: 1024, height: 576)
+    check(ok.problem == nil && ok.actions.count == 6, "coordinate objects, numeric strings, aliases and combined actions are accepted (\(ok.actions.count))")
+    check(ok.actions[3]["type"] as? String == "hi" && ok.actions[4]["key"] as? String == "return", "combined type+key runs type first")
+    check(Agent.review(#"{"actions":[{"key":"cmd+banana"}]}"#, width: 1024, height: 576).problem?.contains("unknown key") == true, "unknown key names are rejected")
+    check(Agent.review(#"{"actions":[{"fly":[1,2]}]}"#, width: 1024, height: 576).problem?.contains("unknown action") == true, "unknown actions are rejected")
+    check(InputDriver.parseCombo("cmd++")?.0 == 24 && InputDriver.parseCombo("page down")?.0 == 121 && InputDriver.parseCombo("arrowdown")?.0 == 125, "key aliases")
+}
+
+// Agent loop replays: scripted model replies through the real loop (real screenshots, input in dry-run mode).
+final class Script: @unchecked Sendable {
+    let replies: [String]; var prompts: [String] = []; let lock = NSLock()
+    init(_ r: [String]) { replies = r }
+    func next(_ m: [ChatMessage]) -> String { lock.withLock { prompts.append(m.last?.text ?? ""); return prompts.count <= replies.count ? replies[prompts.count - 1] : #"{"done":true}"# } }
+}
+func replay(_ replies: [String]) async -> (events: [String], prompts: [String]) {
+    var s = Settings(); s.dryRun = true; s.useMemory = false
+    let agent = Agent(settings: s)
+    let script = Script(replies), log = Script([])
+    agent.scriptedModel = { script.next($0) }
+    agent.onEvent = { e in log.lock.withLock { log.prompts.append("\(e)") } }
+    agent.send("do the thing")
+    for _ in 0..<400 where agent.isRunning || log.lock.withLock({ log.prompts.isEmpty }) { try? await Task.sleep(nanoseconds: 50_000_000) }
+    return (log.lock.withLock { log.prompts }, script.lock.withLock { script.prompts })
+}
+if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays (--no-screen)") } else {
+    let step = #"{"status":"Do it","seen":"start","actions":[{"click":[10,10]}],"note":"clicked","done":false}"#
+    let done = #"{"status":"Do it","seen":"all done","say":"Finished.","actions":[],"done":true}"#
+    var r = await replay(["", #"{"status":"Do it","actions":[{"click":[1"#, step, done])
+    check(r.events.contains { $0.hasPrefix("done(") } && !r.events.contains { $0.hasPrefix("error(") }, "recovers from an empty and a cut-off reply")
+    check(r.prompts.count == 4 && r.prompts[1].contains("was not used") && r.prompts[2].contains("cut off"), "the reason is fed back to the model")
+    r = await replay([#"{"actions":[{"click":"here"}]}"#, step, done])
+    check(r.events.contains { $0.hasPrefix("done(") } && r.prompts[1].contains("click needs 2 numbers"), "invalid action: error fed back, retried once, then finishes")
+    r = await replay([#"{"actions":[{"click":"here"}]}"#, #"{"actions":[{"click":[99999,1]}]}"#, done])
+    check(r.events.contains { $0.contains("error(\"Stopped: the model kept sending actions") } && r.prompts.count == 2, "a second invalid reply stops with a clear message")
+    r = await replay(["I opened it for you.", "It is open now."])
+    check(r.events.contains { $0.contains("done(\"It is open now.") } && r.prompts.count == 2, "plain text twice is taken as the answer")
+    r = await replay([#"{"say":"Which account should I use?","actions":[],"done":false}"#])
+    check(r.prompts.count == 1 && !r.events.contains { $0.hasPrefix("error(") }, "a question waits for the user instead of looping")
+    r = await replay([step, #"{"seen":"x","actions":[],"done":false}"#, #"{"actions":[],"done":false}"#, #"{"actions":[],"done":false}"#])
+    check(r.prompts[2].contains("You sent no actions") && r.events.contains { $0.contains("stopped making progress") }, "a stalled model is nudged, then stopped with a reason")
+    r = await replay([step, step, step, #"{"say":"Done.","actions":[],"done":true}"#, done])
+    check(r.prompts.count == 5 && r.prompts[4].contains("You said the task is done"), "a long task re-checks once before ending (\(r.prompts.count): \(r.prompts.last ?? ""))")
+    r = await replay([#"{"plan":"open app; type; save","actions":[{"move":[5,5]}],"done":false}"#, done])
+    check(r.prompts[1].contains("Your plan: open app; type; save"), "the plan is shown back every step")
 }
 
 print("\(passed) passed, \(failures) failed")

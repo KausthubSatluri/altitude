@@ -22,13 +22,17 @@ public final class Whisper: @unchecked Sendable {
     }
     deinit { whisper_free(ctx) }
 
-    /// 16 kHz mono float samples in, text out. `draft`: faster and a little less exact, for the live transcript.
+    /// 16 kHz mono float samples in, text out. `draft`: faster and a little less exact, for the live transcript only.
+    /// The final text always re-reads the whole utterance with beam search; nothing acts on a draft.
     public func transcribe(_ samples: [Float], draft: Bool = false) -> String {
         lock.lock(); defer { lock.unlock() }
-        var p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
+        // Drafts look at the last 28 s (one Whisper window); the final pass reads everything, window by window.
+        let samples = draft ? Array(samples.suffix(16000 * 28)) : samples
+        var p = whisper_full_default_params(draft ? WHISPER_SAMPLING_GREEDY : WHISPER_SAMPLING_BEAM_SEARCH)
+        if !draft { p.beam_search.beam_size = 5 }
         p.n_threads = Int32(min(4, ProcessInfo.processInfo.activeProcessorCount))
         p.no_timestamps = true
-        p.single_segment = true
+        p.single_segment = draft
         p.no_context = true
         p.suppress_blank = true
         // Drafts encode only as much of Whisper's 30 s window as the utterance needs (50 frames per second, plus margin):
@@ -38,14 +42,29 @@ public final class Whisper: @unchecked Sendable {
         }
         p.print_progress = false; p.print_realtime = false; p.print_special = false; p.print_timestamps = false
         let rc: Int32 = "en".withCString { lang in
-            p.language = lang
-            return samples.withUnsafeBufferPointer { whisper_full(ctx, p, $0.baseAddress, Int32($0.count)) }
+            Self.style.withCString { prompt in
+                p.language = lang
+                if !draft { p.initial_prompt = prompt }   // a punctuated example keeps commas and full stops in the final text
+                return samples.withUnsafeBufferPointer { whisper_full(ctx, p, $0.baseAddress, Int32($0.count)) }
+            }
         }
         guard rc == 0 else { return "" }
         var text = ""
         for i in 0..<whisper_full_n_segments(ctx) { text += String(cString: whisper_full_get_segment_text(ctx, i)) }
-        return Self.clean(text)
+        return draft ? Self.collapseRepeats(Self.clean(text)) : Self.clean(text)
     }
+
+    /// Drafts of a growing clip sometimes loop ("No wait. No wait. No wait."): show each sentence once in a row.
+    public static func collapseRepeats(_ s: String) -> String {
+        var out: [String] = []
+        s.enumerateSubstrings(in: s.startIndex..., options: .bySentences) { sub, _, _, _ in
+            guard let t = sub?.trimmingCharacters(in: .whitespaces), !t.isEmpty else { return }
+            if out.last?.lowercased() != t.lowercased() { out.append(t) }
+        }
+        return out.isEmpty ? s : out.joined(separator: " ")
+    }
+
+    static let style = "Open Safari, then search for pancake recipes. In Notes, make the first line bold."
 
     public static func clean(_ s: String) -> String {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,16 +152,19 @@ public enum Download {
     }
 }
 
-/// Microphone capture with a simple energy VAD. Each finished utterance (a pause of `silence` s) is transcribed and
-/// delivered right away, so the agent can start on the first clause while the user keeps talking.
+/// Microphone capture with a simple energy VAD. One turn is everything you say until a generous pause
+/// (`silence`, longer when your words so far sound unfinished), or until you press send. Only then is the whole
+/// recording transcribed and delivered: short pauses, "um"s and mid-sentence corrections never start anything.
 public final class Listener: @unchecked Sendable {
     public var onText: (@Sendable (String) -> Void)?
-    /// What you've said so far in the current utterance, updated about once a second while you talk.
+    /// What you've said so far in the current turn, updated about once a second while you talk. Display only.
     public var onPartial: (@Sendable (String) -> Void)?
     public var onLevel: (@Sendable (Float) -> Void)?
     public var onSpeaking: (@Sendable (Bool) -> Void)?
     public private(set) var muted = false
-    public var silence: Double = 0.55
+    public static let defaultSilence = 1.6
+    public var silence = Listener.defaultSilence
+    public static let maxTurn = 16000 * 90   // samples: a safety cap, far past any spoken instruction
 
     private let engine = AVAudioEngine()
     private let whisper: Whisper
@@ -150,6 +172,7 @@ public final class Listener: @unchecked Sendable {
     private let partialQueue = DispatchQueue(label: "altitude.stt.partial", qos: .userInitiated)
     private var partialBusy = false
     private var partialAt = 0
+    private var lastDraft = ""
     private var utterance = 0
     private var converter: AVAudioConverter?
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
@@ -158,6 +181,19 @@ public final class Listener: @unchecked Sendable {
     private var quietSamples = 0
     private var noiseFloor: Float = 0.004
     public private(set) var running = false
+
+    /// Seconds of quiet that end a turn. Words that trail off ("and", "um", a comma) get an extra second.
+    public static func endOfTurn(after draft: String, base: Double) -> Double { unfinished(draft) ? base + 1.0 : base }
+
+    static let trailing: Set<String> = ["um", "uh", "er", "erm", "hmm", "like", "and", "or", "but", "so", "then", "to", "the", "a", "an",
+                                        "of", "with", "for", "in", "on", "at", "my", "your", "is", "because", "that", "which", "also",
+                                        "plus", "into", "from", "wait", "no", "actually", "i", "it's", "let's"]
+    public static func unfinished(_ text: String) -> Bool {
+        let t = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasSuffix(",") || t.hasSuffix("...") || t.hasSuffix("…") || t.hasSuffix("-") { return true }
+        let last = t.split(whereSeparator: { !$0.isLetter && $0 != "'" }).last.map(String.init) ?? ""
+        return trailing.contains(last)
+    }
 
     public init(whisper: Whisper) { self.whisper = whisper }
 
@@ -184,13 +220,30 @@ public final class Listener: @unchecked Sendable {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         running = false
-        queue.async { self.segment = []; self.speaking = false }
+        queue.async { self.reset() }
     }
 
     /// Audio from somewhere other than the microphone (16 kHz mono), through the same voice detection and transcription.
     public func feed(_ samples: [Float]) { queue.async { self.process(samples) } }
 
-    public func setMuted(_ m: Bool) { muted = m; if m { queue.async { self.segment = []; self.speaking = false } } }
+    public func setMuted(_ m: Bool) { muted = m; if m { queue.async { self.reset() } } }
+
+    /// Ends your turn now (the send button or Return) instead of waiting for the pause.
+    public func finish() { queue.async { if self.speaking { self.endTurn() } } }
+
+    /// Throws away what you've said this turn (Esc): nothing is sent.
+    public func discard() { queue.async { if self.speaking { self.reset(); self.onSpeaking?(false) } } }
+
+    private func reset() { segment = []; speaking = false; quietSamples = 0; partialAt = 0; lastDraft = ""; utterance += 1 }
+
+    private func endTurn() {
+        let audio = segment
+        reset()
+        onSpeaking?(false)
+        guard audio.count > 16000 * 3 / 10 else { return }
+        let text = whisper.transcribe(audio)
+        if !text.isEmpty { onText?(text) }
+    }
 
     private func ingest(_ buf: AVAudioPCMBuffer) {
         guard let converter else { return }
@@ -220,26 +273,20 @@ public final class Listener: @unchecked Sendable {
         }
         if speaking {
             segment += samples
-            let ended = Double(quietSamples) / 16000 >= silence
-            if ended || segment.count > 16000 * 15 {
-                let audio = segment
-                segment = []; speaking = false; quietSamples = 0; partialAt = 0; utterance += 1
-                onSpeaking?(false)
-                if audio.count > 16000 * 3 / 10 {
-                    let text = whisper.transcribe(audio)
-                    if !text.isEmpty { onText?(text) }
-                }
-            }
+            if Double(quietSamples) / 16000 >= Self.endOfTurn(after: lastDraft, base: silence) || segment.count > Self.maxTurn { endTurn() }
             // First draft after 1.2 s: shorter clips make Whisper repeat itself ("open my, open my").
-            else if onPartial != nil, !partialBusy, segment.count >= 19200, segment.count - partialAt >= 16000 * 7 / 10 {
-                // Live transcript: re-read the utterance so far off the capture queue; a stale result is dropped.
+            else if !partialBusy, segment.count >= 19200, segment.count - partialAt >= 16000 * 7 / 10 {
+                // Live transcript: re-read the turn so far off the capture queue; a stale result is dropped. It also
+                // tells the end-of-turn check whether your words so far trail off.
                 partialBusy = true; partialAt = segment.count
                 let audio = segment, id = utterance
                 partialQueue.async {
                     let text = self.whisper.transcribe(audio, draft: true)
                     self.queue.async {
                         self.partialBusy = false
-                        if id == self.utterance, !text.isEmpty { self.onPartial?(text) }
+                        guard id == self.utterance, !text.isEmpty else { return }
+                        self.lastDraft = text
+                        self.onPartial?(text)
                     }
                 }
             }

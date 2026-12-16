@@ -235,7 +235,7 @@ public final class InputDriver: @unchecked Sendable {
 
     public static func parseCombo(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
         var flags: CGEventFlags = []
-        var keyName = ""
+        var keyName = combo.hasSuffix("++") ? "=" : ""   // cmd++ (zoom in)
         for raw in combo.lowercased().split(separator: "+") {
             let part = raw.trimmingCharacters(in: .whitespaces)
             switch part {
@@ -247,7 +247,7 @@ public final class InputDriver: @unchecked Sendable {
             default: keyName = part
             }
         }
-        guard let code = keyCodes[keyName] else { return nil }
+        guard let code = keyCodes[keyName] ?? keyCodes[keyName.replacingOccurrences(of: " ", with: "")] else { return nil }
         return (code, flags)
     }
 
@@ -257,6 +257,8 @@ public final class InputDriver: @unchecked Sendable {
             "forwarddelete": 117, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
             "left": 123, "right": 124, "down": 125, "up": 126,
             "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+            "plus": 24, "minus": 27, "spacebar": 49, "del": 51, "pgup": 116, "pgdn": 121, "arrowleft": 123, "arrowright": 124,
+            "arrowdown": 125, "arrowup": 126, "page_up": 116, "page_down": 121,
             "-": 27, "=": 24, "[": 33, "]": 30, ";": 41, "'": 39, ",": 43, ".": 47, "/": 44, "\\": 42, "`": 50,
         ]
         let letters = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm."
