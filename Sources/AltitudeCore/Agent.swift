@@ -163,11 +163,13 @@ public final class Agent: @unchecked Sendable {
                 return
             } catch is CancellationError {
                 task.cancel()
-                pending = takeInbox()   // steered: carry the new message into the next step
+                // Steered: the cancelled step never finished, so its messages go again with the new one
+                // ("check my email from" + "UT Austin's admission" is one request split by a pause).
+                pending += takeInbox()
                 if pending.isEmpty && Task.isCancelled { return }
             } catch {
                 task.cancel()
-                if (error as? URLError)?.code == .cancelled || Task.isCancelled { pending = takeInbox(); if pending.isEmpty { return }; continue }
+                if (error as? URLError)?.code == .cancelled || Task.isCancelled { let new = takeInbox(); if new.isEmpty { return }; pending += new; continue }
                 // One retry (same messages, fresh screenshot); a second failure in a row ends the task with the reason.
                 failures += 1
                 if failures < 2 {
@@ -189,6 +191,7 @@ public final class Agent: @unchecked Sendable {
         var s = """
         You are Altitude. You see the user's Mac in a screenshot each turn and operate it with mouse and keyboard actions, working alongside them.
         Speed matters: answer immediately without deliberating; think as little as possible.
+        The user speaks; a pause can split one sentence into messages joined by " / ": read them together as one request.
         Reply with ONE JSON object and nothing else, keys in this order:
         {"status":"2-4 word title of the whole task, the same every turn (e.g. Mow the lawn)","seen":"what the screenshot shows about your last actions' result, max 15 words","plan":"first turn of a multi-step task only: the steps, short, separated by ;","say":"usually empty: only a start line for a long task, an answer, a question or the final result (spoken aloud)","actions":[...],"note":"what you did this turn, max 12 words","done":true|false}
         Coordinates are pixels of this screenshot (its size is given each turn). One action per object:
@@ -234,7 +237,7 @@ public final class Agent: @unchecked Sendable {
         try Task.checkCancellation()
         if frame.displayID != displayID { displayID = frame.displayID; emit(.display(CGRect(origin: frame.origin, size: frame.screenSize))) }
         let unchanged = frame.hash == lastSentHash && newMessages.isEmpty && !verifying
-        goal = Array((goal + newMessages.map { String($0.prefix(240)) }).suffix(4))
+        goal = Array((goal + newMessages.map { String($0.prefix(240)) }.filter { !goal.contains($0) }).suffix(4))
         var text = newMessages.isEmpty ? "Continue. The task: " + goal.joined(separator: " / ") : "User: " + newMessages.joined(separator: " / ")
         if !plan.isEmpty { text += "\nYour plan: " + plan }
         if !feedback.isEmpty { text += "\n" + feedback.joined(separator: "\n") }

@@ -165,7 +165,7 @@ public final class Listener: @unchecked Sendable {
     /// Local SkyDive: 0.8 s (was 1.6 s). Words that trail off still get `trailingExtra` more, so a mid-sentence
     /// "and"/"um" pause doesn't cut you off.
     public static let defaultSilence = 0.8
-    public static let trailingExtra = 0.7
+    public static let trailingExtra = 1.2
     public var silence = Listener.defaultSilence
     public static let maxTurn = 16000 * 90   // samples: a safety cap, far past any spoken instruction
 

@@ -321,6 +321,24 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
     check(r.prompts.count == 5 && r.prompts[4].contains("You said the task is done"), "a long task re-checks once before ending (\(r.prompts.count): \(r.prompts.last ?? ""))")
     r = await replay([#"{"plan":"open app; type; save","actions":[{"move":[5,5]}],"done":false}"#, done])
     check(r.prompts[1].contains("Your plan: open app; type; save"), "the plan is shown back every step")
+
+    // A request split by a pause: the second half arrives while the model is answering the first.
+    do {
+        var s = Settings(); s.dryRun = true; s.useMemory = false
+        let agent = Agent(settings: s)
+        let seen = Script([])
+        agent.scriptedModel = { m in
+            let n = seen.lock.withLock { seen.prompts.append(m.last?.text ?? ""); return seen.prompts.count }
+            if n == 1 { try await Task.sleep(nanoseconds: 3_000_000_000) }
+            return done
+        }
+        agent.send("check my email from")
+        for _ in 0..<100 where seen.lock.withLock({ seen.prompts.isEmpty }) { try? await Task.sleep(nanoseconds: 20_000_000) }
+        agent.send("UT Austin admissions")
+        for _ in 0..<200 where agent.isRunning { try? await Task.sleep(nanoseconds: 50_000_000) }
+        let p = seen.lock.withLock { seen.prompts }
+        check(p.count == 2 && p[1].contains("check my email from") && p[1].contains("UT Austin admissions"), "a request cut by a pause reaches the model whole (\(p.last ?? ""))")
+    }
 }
 
 print("\(passed) passed, \(failures) failed")
