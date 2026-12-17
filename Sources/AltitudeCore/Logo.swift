@@ -2,8 +2,8 @@ import AppKit
 import CoreGraphics
 
 /// The Altitude mark, drawn in code so the app icon, the overlay orb and the CLI renderer all share one source.
-/// Concept "high-altitude limb": a dark stratospheric sky, the glowing curve of the Earth's limb near the base,
-/// an ascent trail rising from it to a rounded up-chevron, and a faint altimeter tape on the left.
+/// Concept "free fall": a bright open sky over a cloud bank, with a bold forward-leaning chevron glowing ice blue
+/// and speed streaks trailing behind it.
 public enum AltitudeLogo {
     public enum Shape { case squircle, circle }
 
@@ -26,61 +26,51 @@ public enum AltitudeLogo {
         }
         ctx.addPath(outline); ctx.clip()
 
-        // Sky: darker the higher you go (CG y-up: top of rect is maxY).
+        // Sky: a bright, open daytime blue, palest near the top.
         let sky = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [
-            c(9, 10, 38), c(26, 30, 92), c(38, 78, 170), c(64, 150, 222),
-        ] as CFArray, locations: [0, 0.38, 0.72, 1])!
+            c(120, 196, 255), c(46, 128, 238), c(18, 60, 178), c(10, 28, 104),
+        ] as CFArray, locations: [0, 0.38, 0.75, 1])!
         ctx.drawLinearGradient(sky, start: CGPoint(x: rect.midX, y: rect.maxY), end: CGPoint(x: rect.midX, y: rect.minY), options: [.drawsAfterEndLocation])
 
-        // A few faint stars in the upper sky.
-        for (fx, fy, r) in [(0.33, 0.86, 0.006), (0.74, 0.88, 0.005), (0.86, 0.64, 0.006), (0.47, 0.93, 0.004), (0.80, 0.78, 0.0035)] {
-            ctx.setFillColor(c(255, 255, 255, 0.55))
-            ctx.fillEllipse(in: CGRect(x: rect.minX + w * fx - w * r, y: rect.minY + w * fy - w * r, width: 2 * w * r, height: 2 * w * r))
-        }
-
-        // Earth's limb: a very large circle whose top edge glows near the base.
-        let R = w * 1.55
-        let earthCenter = CGPoint(x: rect.midX, y: rect.minY + w * 0.255 - R)
-        let atmosphere = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [
-            c(150, 230, 255, 0.0), c(150, 230, 255, 0.55 * glow), c(255, 255, 255, 0.95), c(120, 200, 255, 0.0),
-        ] as CFArray, locations: [0, 0.80, 0.93, 1])!
-        ctx.drawRadialGradient(atmosphere, startCenter: earthCenter, startRadius: R * 0.94, endCenter: earthCenter, endRadius: R * 1.045, options: [])
-        let earth = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [c(4, 8, 30), c(10, 24, 66)] as CFArray, locations: [0, 1])!
+        // Soft cloud bank far below.
         ctx.saveGState()
-        ctx.addEllipse(in: CGRect(x: earthCenter.x - R, y: earthCenter.y - R, width: 2 * R, height: 2 * R)); ctx.clip()
-        ctx.drawLinearGradient(earth, start: CGPoint(x: rect.midX, y: rect.minY), end: CGPoint(x: rect.midX, y: earthCenter.y + R), options: [])
+        ctx.setShadow(offset: .zero, blur: w * 0.05, color: c(200, 230, 255, 0.9))
+        ctx.setFillColor(c(236, 246, 255, 0.92))
+        for (fx, fy, r) in [(0.02, 0.05, 0.12), (0.14, 0.09, 0.10), (0.26, 0.05, 0.11), (0.38, 0.10, 0.09), (0.50, 0.06, 0.12), (0.62, 0.11, 0.10),
+                            (0.75, 0.06, 0.12), (0.88, 0.10, 0.10), (0.99, 0.05, 0.12), (0.20, -0.04, 0.14), (0.55, -0.05, 0.15), (0.85, -0.04, 0.14), (0.36, -0.03, 0.14), (0.70, -0.03, 0.14)] {
+            ctx.addEllipse(in: CGRect(x: rect.minX + w * (fx - r), y: rect.minY + w * (fy - r), width: 2 * w * r, height: 2 * w * r))
+        }
+        ctx.fillPath()   // one shape, so the puffs merge without seams
         ctx.restoreGState()
 
-        // Altimeter tape on the left; its top tick marks the level the chevron has reached.
-        let tapeX = rect.minX + w * 0.17
-        let levels = 7
-        for i in 0..<levels {
-            let y = rect.minY + w * (0.32 + Double(i) * 0.074)
-            let top = i == levels - 1, major = i % 2 == 0
-            ctx.setStrokeColor(top ? c(170, 235, 255, 0.95) : c(200, 230, 255, major ? 0.40 : 0.22))
-            ctx.setLineWidth(w * (top ? 0.016 : major ? 0.011 : 0.008)); ctx.setLineCap(.round)
-            ctx.move(to: CGPoint(x: tapeX, y: y)); ctx.addLine(to: CGPoint(x: tapeX + w * (top ? 0.10 : major ? 0.065 : 0.038), y: y)); ctx.strokePath()
+        // Speed streaks trailing behind the mark (lower left), fading out.
+        ctx.setLineCap(.round)
+        for (i, (x0, y0, len)) in [(0.06, 0.40, 0.22), (0.10, 0.26, 0.30), (0.22, 0.17, 0.20)].enumerated() {
+            let a = CGPoint(x: rect.minX + w * x0, y: rect.minY + w * y0)
+            let d = len / 1.41
+            let b = CGPoint(x: a.x + w * d, y: a.y + w * d)
+            let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [c(255, 255, 255, 0), c(235, 250, 255, 0.85 - Double(i) * 0.12)] as CFArray, locations: [0, 1])!
+            ctx.saveGState()
+            ctx.setLineWidth(w * (0.030 - Double(i) * 0.005))
+            ctx.move(to: a); ctx.addLine(to: b); ctx.replacePathWithStrokedPath(); ctx.clip()
+            ctx.drawLinearGradient(g, start: a, end: b, options: [])
+            ctx.restoreGState()
         }
 
-        // Contrail: rounded dashes rising from the limb, fading as they fall behind.
-        let cx = rect.midX + w * 0.06
-        for (i, (y0, y1)) in [(0.30, 0.36), (0.41, 0.49), (0.54, 0.64)].enumerated() {
-            ctx.setStrokeColor(c(200, 240, 255, 0.28 + Double(i) * 0.3))
-            ctx.setLineWidth(w * (0.026 + Double(i) * 0.004)); ctx.setLineCap(.round)
-            ctx.move(to: CGPoint(x: cx, y: rect.minY + w * y0)); ctx.addLine(to: CGPoint(x: cx, y: rect.minY + w * y1)); ctx.strokePath()
-        }
-
-        // Rounded up-chevron at the head of the climb, level with the top tick, with a soft glow.
-        let tip = CGPoint(x: cx, y: rect.minY + w * 0.80)
-        let arm = w * 0.15
-        let chevron = CGMutablePath()
-        chevron.move(to: CGPoint(x: tip.x - arm, y: tip.y - arm * 0.85))
-        chevron.addLine(to: tip)
-        chevron.addLine(to: CGPoint(x: tip.x + arm, y: tip.y - arm * 0.85))
-        ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: w * 0.05 * glow, color: c(140, 220, 255, 0.9))
-        ctx.addPath(chevron); ctx.setStrokeColor(c(255, 255, 255)); ctx.setLineWidth(w * 0.056)
-        ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.strokePath()
+        // The mark: a bold, forward-leaning chevron, glowing ice blue.
+        let slant: CGFloat = 0.20                       // italic lean
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + w * (x + slant * (y - 0.5)), y: rect.minY + w * y) }
+        let mark = CGMutablePath()
+        mark.move(to: p(0.27, 0.34)); mark.addLine(to: p(0.50, 0.76)); mark.addLine(to: p(0.73, 0.34))
+        let stroke = mark.copy(strokingWithWidth: w * 0.125, lineCap: .round, lineJoin: .round, miterLimit: 4)
+        ctx.saveGState()                                // outer bloom
+        ctx.setShadow(offset: .zero, blur: w * 0.11 * glow, color: c(150, 225, 255, 1))
+        ctx.addPath(stroke); ctx.setFillColor(c(190, 236, 255)); ctx.fillPath()
+        ctx.restoreGState()
+        ctx.saveGState()                                // inner: white core shading to ice blue
+        ctx.addPath(stroke); ctx.clip()
+        let ice = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [c(255, 255, 255), c(200, 240, 255), c(150, 214, 255)] as CFArray, locations: [0, 0.55, 1])!
+        ctx.drawLinearGradient(ice, start: p(0.5, 0.78), end: p(0.5, 0.30), options: [])
         ctx.restoreGState()
 
         // Glass rim.

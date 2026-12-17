@@ -98,6 +98,9 @@ public final class Agent: @unchecked Sendable {
     public func send(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        if QuickCommand.isStop(t) && isRunning {   // "stop" ends the task now, without asking the model
+            stop(); emit(.step("quick: stop")); emit(.say("Stopped.")); return
+        }
         input.ignoreKeysUntil = Date() + 1.5   // the keys that typed this request aren't the user taking over
         lock.withLock {
             inbox.append(t)
@@ -157,14 +160,26 @@ public final class Agent: @unchecked Sendable {
         goal = []; actedSteps = 0; verifying = false; verified = false; newTask = true; progress = []; findings = []; recent = []; recentNotes = []; escalate = false; input.clickPid = nil
         plan = ""; feedback = []; badReplies = 0; idleSteps = 0; lastSay = ""
         // Simple commands skip the screenshot and the model.
-        if pending.count == 1, !settings.dryRun, let q = QuickCommand.parse(pending[0]) {
+        if pending.count == 1, !settings.dryRun, let qs = QuickCommand.parseAll(pending[0]) {
             let t0 = Date()
-            if let done = await quick(q) {
+            var did: [String] = []
+            for (i, q) in qs.enumerated() {
+                if i > 0 { try? await Task.sleep(nanoseconds: 350_000_000) }   // let the app just opened come forward
+                guard let d = await quick(q) else { break }
+                did.append(d)
+            }
+            if !did.isEmpty {
+                let done = did.joined(separator: " ")
                 emit(.step(String(format: "quick: %@ in %.2fs", done, Date().timeIntervalSince(t0))))
                 context.append(user: pending[0], reply: "{\"quick\":true}", note: done)
                 say(done)
-                if lock.withLock({ inbox.isEmpty }) { return }
-                pending = []
+                if did.count == qs.count {
+                    if lock.withLock({ inbox.isEmpty }) { return }
+                    pending = []
+                } else {
+                    // A part wasn't simple after all: the model does the rest, knowing what's done.
+                    feedback.append("Already done by a shortcut: \(done) Do only the rest of the request; don't redo those.")
+                }
             }
         }
         while !Task.isCancelled {
@@ -766,7 +781,10 @@ public final class Agent: @unchecked Sendable {
             NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Mission Control.app"), configuration: .init(), completionHandler: nil)
             return "Opened Mission Control."
         case .openApp(let name):
-            guard let url = QuickCommand.findApp(name) else { return nil }
+            guard let url = QuickCommand.findApp(name) else {
+                if let site = QuickCommand.sites[name] { return await quick(.openURL("https://" + site)) }
+                return nil
+            }
             let shown = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
             emit(.action("open \(shown)"))
             let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
@@ -790,6 +808,11 @@ public final class Agent: @unchecked Sendable {
             guard app.terminate() else { return "\(shown) didn't quit." }
             for _ in 0..<12 where !app.isTerminated { try? await Task.sleep(nanoseconds: 100_000_000) }
             return app.isTerminated ? "Quit \(shown)." : "\(shown) is asking something before it quits."
+        case .scroll(let dy):
+            guard let r = InputDriver.frontWindowFrame() else { return nil }
+            emit(.action("scroll \(dy)"))
+            await input.scroll(at: CGPoint(x: r.midX, y: r.midY), dy: dy)
+            return dy < 0 ? "Scrolled down." : "Scrolled up."
         case .key(let combo, let done, let browserOnly):
             if browserOnly, !InputDriver.browserInFront(for: URL(string: "https://example.com")!) { return nil }
             guard InputDriver.appInFront() != nil else { return nil }

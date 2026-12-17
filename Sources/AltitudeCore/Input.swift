@@ -216,6 +216,17 @@ public final class InputDriver: @unchecked Sendable {
         }.first
     }
 
+    /// The largest on-screen window of the app you're working in (global top-left coordinates).
+    public static func frontWindowFrame() -> CGRect? {
+        guard let pid = appInFront()?.processIdentifier else { return nil }
+        let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return wins.compactMap { w -> CGRect? in
+            guard (w[kCGWindowLayer as String] as? Int) == 0, (w[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.width > 120, r.height > 120 else { return nil }
+            return r
+        }.max { $0.width * $0.height < $1.width * $1.height }
+    }
+
     /// The app owning the frontmost normal window inside an area (a screen): the frontmost app if it has one there.
     public static func appShowing(in area: CGRect) -> pid_t? {
         let me = getpid()
