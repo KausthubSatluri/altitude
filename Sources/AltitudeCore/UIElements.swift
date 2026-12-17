@@ -1,0 +1,144 @@
+import AppKit
+import ApplicationServices
+
+/// The buttons, links, fields and menu bar icons macOS knows about, with their exact positions, so the model can
+/// pick a control by number instead of estimating its position from pixels.
+public struct UIElement: Sendable {
+    public let role: String      // short: button, link, field, checkbox, tab, menu, menu bar icon...
+    public let label: String
+    public let frame: CGRect     // global top-left points
+    public var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+}
+
+public enum UIElements {
+    static let roles: [String: String] = [
+        "AXButton": "button", "AXLink": "link", "AXTextField": "field", "AXTextArea": "text area", "AXSearchField": "search",
+        "AXCheckBox": "checkbox", "AXRadioButton": "option", "AXPopUpButton": "popup", "AXMenuButton": "menu", "AXComboBox": "combo",
+        "AXTab": "tab", "AXMenuItem": "menu item", "AXMenuBarItem": "menu", "AXSlider": "slider", "AXDisclosureTriangle": "disclosure",
+        "AXIncrementor": "stepper", "AXColorWell": "color", "AXSwitch": "switch",
+    ]
+    static let containers: Set<String> = ["AXWindow", "AXGroup", "AXScrollArea", "AXWebArea", "AXSplitGroup", "AXTabGroup", "AXToolbar",
+                                          "AXList", "AXOutline", "AXTable", "AXRow", "AXCell", "AXLayoutArea", "AXSheet", "AXDrawer",
+                                          "AXBrowser", "AXCollection", "AXSection", "AXLandmark", "AXGenericElement", "AXForm",
+                                          "AXHeading", "AXArticle", "AXDocument", "AXSplitter", "AXPopover", "AXMenu", "AXUnknown",
+                                          "AXRadioGroup", "AXDialog", "AXApplication", "AXStaticText", "AXImage", "AXListItem"]
+
+    /// Interactive elements of the app in front (its windows on `area`), plus menu bar icons there, nearest the top first.
+    /// Stops after `budget` seconds: a huge web page can't stall a step.
+    public static func collect(app pid: pid_t?, area: CGRect, maxCount: Int = 70, budget: Double = 0.35) -> [UIElement] {
+        let deadline = Date().addingTimeInterval(budget)
+        var out: [UIElement] = []
+        if let pid {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.3)   // a busy app (a browser building its tree) can't stall the step
+            enableWebAccessibility(app)
+            var windows: [AXUIElement] = []
+            if let focused = attr(app, kAXFocusedWindowAttribute) { windows.append(focused as! AXUIElement) }
+            for w in (attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] where !windows.contains(where: { CFEqual($0, w) }) { windows.append(w) }
+            for w in windows.prefix(3) {
+                guard let f = frame(w), f.intersects(area) else { continue }
+                walk(w, visible: f.intersection(area), into: &out, max: maxCount * 3, deadline: deadline)
+                if out.count >= maxCount * 3 || Date() > deadline { break }
+            }
+        }
+        // Dedupe overlapping same-label hits (a link wrapping a button), keep reading order.
+        var seen = Set<String>()
+        out = out.filter { e in
+            let k = "\(e.label)|\(Int(e.frame.midX / 8))|\(Int(e.frame.midY / 8))"
+            return seen.insert(k).inserted
+        }
+        out.sort { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
+        return Array(out.prefix(maxCount)) + menuExtras(area: area)
+    }
+
+    /// Status icons on the right of the menu bar, named by their app (MOS, LinearMouse, Wi-Fi...).
+    public static func menuExtras(area: CGRect) -> [UIElement] {
+        var out: [UIElement] = []
+        for app in NSWorkspace.shared.runningApplications {
+            let el = AXUIElementCreateApplication(app.processIdentifier)
+            guard let bar = attr(el, "AXExtrasMenuBar") else { continue }
+            for item in (attr(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+                guard let f = frame(item), f.width > 0, area.contains(CGPoint(x: f.midX, y: f.midY)) else { continue }
+                let own = [attr(item, kAXTitleAttribute), attr(item, kAXDescriptionAttribute), attr(item, kAXHelpAttribute)]
+                    .compactMap { $0 as? String }.first { !$0.isEmpty }
+                let name = app.localizedName ?? "?"
+                out.append(UIElement(role: "menu bar icon", label: own.map { $0 == name ? name : "\(name): \($0)" } ?? name, frame: f))
+            }
+        }
+        return out.sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    /// Chromium and Electron apps only build their web accessibility tree when asked; Firefox/Zen when an assistive
+    /// app shows up. Cheap to set every time.
+    static func enableWebAccessibility(_ app: AXUIElement) {
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    }
+
+    static func walk(_ root: AXUIElement, visible: CGRect, into out: inout [UIElement], max: Int, deadline: Date) {
+        var queue: [(AXUIElement, Int)] = [(root, 0)]
+        var i = 0
+        while i < queue.count, out.count < max, Date() < deadline {
+            let (el, depth) = queue[i]; i += 1
+            let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+                         "AXPlaceholderValue", kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute] as CFArray
+            var values: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(el, names, AXCopyMultipleAttributeOptions(rawValue: 0), &values) == .success,
+                  let v = values as? [AnyObject], v.count == 9 else { continue }
+            func str(_ x: AnyObject) -> String? { (x as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            let role = str(v[0]) ?? "", sub = str(v[1]) ?? ""
+            var f = CGRect.null
+            if CFGetTypeID(v[6]) == AXValueGetTypeID(), CFGetTypeID(v[7]) == AXValueGetTypeID() {
+                var p = CGPoint.zero, s = CGSize.zero
+                AXValueGetValue(v[6] as! AXValue, .cgPoint, &p); AXValueGetValue(v[7] as! AXValue, .cgSize, &s)
+                f = CGRect(origin: p, size: s)
+            }
+            // Off-screen parts of a long page: skip the branch (its children are off-screen too, mostly).
+            if !f.isNull, depth > 1, !f.intersects(visible) { continue }
+            let kind = sub == "AXSearchField" ? "search" : sub == "AXTabButton" ? "tab" : roles[role]
+            if let kind, !f.isNull, f.width >= 4, f.height >= 4, visible.contains(CGPoint(x: f.midX, y: f.midY)) {
+                var label = str(v[2]) ?? str(v[3]) ?? ""
+                if ["field", "search", "text area", "combo"].contains(kind) {
+                    let value = str(v[4]).map { "\"\(String($0.prefix(30)))\"" }
+                    let hint = str(v[5]) ?? ""
+                    label = [label.isEmpty ? hint : label, value].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " = ")
+                } else if label.isEmpty, kind == "checkbox" || kind == "option" || kind == "switch" {
+                    label = str(v[4]) ?? ""
+                }
+                if label.isEmpty, kind == "link" || kind == "button" { label = childText(el) }
+                label = label.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+                if !label.isEmpty || ["field", "search", "text area"].contains(kind) {
+                    out.append(UIElement(role: kind, label: String(label.prefix(50)), frame: f))
+                }
+                if kind != "menu" && kind != "popup" && kind != "combo" { /* still look inside: links hold buttons */ }
+            }
+            if depth < 40, let kids = v[8] as? [AXUIElement] {
+                for k in kids.prefix(300) { queue.append((k, depth + 1)) }
+            }
+        }
+    }
+
+    /// A link or button without its own name: the text inside it.
+    static func childText(_ el: AXUIElement) -> String {
+        var queue = [el], i = 0
+        while i < queue.count, i < 12 {
+            let e = queue[i]; i += 1
+            if (attr(e, kAXRoleAttribute) as? String) == "AXStaticText", let t = attr(e, kAXValueAttribute) as? String, !t.isEmpty { return t }
+            queue += (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        }
+        return ""
+    }
+
+    static func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
+        var v: CFTypeRef?
+        return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+    }
+
+    static func frame(_ el: AXUIElement) -> CGRect? {
+        guard let p = attr(el, kAXPositionAttribute), let s = attr(el, kAXSizeAttribute),
+              CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var o = CGPoint.zero, z = CGSize.zero
+        AXValueGetValue(p as! AXValue, .cgPoint, &o); AXValueGetValue(s as! AXValue, .cgSize, &z)
+        return CGRect(origin: o, size: z)
+    }
+}

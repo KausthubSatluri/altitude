@@ -339,6 +339,9 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
         let ds = Screen.displays()
         check(!ds.isEmpty && ds[0].number == 1 && ds.allSatisfy { !$0.name.isEmpty }, "screens are listed (\(ds.map(\.name)))")
         check(Agent.problem(["zoom": [1, 2]], width: 100, height: 100) != nil && Agent.problem(["zoom": [1, 2, 30, 30]], width: 100, height: 100) == nil, "zoom needs x,y,w,h")
+        check(Agent.review(#"{"actions":[{"press":4}],"done":false}"#, width: 100, height: 100).actions.first?["press"] != nil, "press isn't read as a keyboard key")
+        check(Agent.review("<invoke name=\"noop\"/></invoke>", width: 100, height: 100).problem?.contains("garbled") == true && !Agent.review("<invoke name=\"noop\"/>", width: 100, height: 100).prose, "garbled replies are retried, never spoken")
+        check(Agent.problem(["press": 3], width: 100, height: 100) == nil && Agent.problem(["press": "x"], width: 100, height: 100) != nil, "press takes an element number")
         check(Agent.problem(["screen": 2], width: 100, height: 100) == nil && Agent.problem(["screen": "monitor"], width: 100, height: 100) == nil, "screen takes a number or a name")
     }
 

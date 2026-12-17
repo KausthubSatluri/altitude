@@ -206,7 +206,7 @@ public final class InputDriver: @unchecked Sendable {
     }
 
     /// The app you're working in: the frontmost one, or when that's Altitude, the owner of the top window.
-    static func appInFront() -> NSRunningApplication? {
+    public static func appInFront() -> NSRunningApplication? {
         let me = getpid()
         if let f = NSWorkspace.shared.frontmostApplication, f.processIdentifier != me { return f }
         let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []

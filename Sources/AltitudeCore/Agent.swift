@@ -56,6 +56,7 @@ public final class Agent: @unchecked Sendable {
     private var goal: [String] = []          // the user's words for the current task, repeated each step so long tasks keep their aim
     private var chosenDisplay: CGDirectDisplayID?   // a screen the model switched to; dropped if the user moves the pointer off it
     private var zoomRegion: CGRect?          // the next step looks at this area only (global points)
+    private var elements: [UIElement] = []   // this step's numbered UI elements, for {"press":n}
     private var findings: [String] = []      // facts the model read this task ("found"), shown back every step
     private var switchedScreen = false       // set by a {"screen"} action that really changed screens
     private var escalate = false             // stuck: the next step uses the stronger model (Claude Code: Sonnet)
@@ -208,6 +209,7 @@ public final class Agent: @unchecked Sendable {
         Reply with ONE JSON object and nothing else, keys in this order:
         {"status":"2-4 word title of the whole task, the same every turn (e.g. Mow the lawn)","seen":"what the screenshot shows about your last actions' result, max 15 words","plan":"first turn of a multi-step task only: the steps, short, separated by ;","say":"usually empty: only a start line for a long task, an answer, a question or the final result (spoken aloud)","actions":[...],"note":"what you did this turn, max 12 words","found":"only when you read facts a later step needs (names, prices, ratings, dates, addresses): those facts, short; otherwise omit","done":true|false}
         Coordinates are pixels of this screenshot (its size is given each turn). One action per object:
+        {"press":n} clicks UI element n from the list given each turn (buttons, links, fields, tabs, menu bar icons by app name): exact, so prefer it whenever your target is listed; use x,y clicks for anything not listed.
         {"click":[x,y]} {"double":[x,y]} {"right":[x,y]} {"move":[x,y]} {"drag":[x1,y1,x2,y2]} {"scroll":[x,y,dy]} (at a point over the content; dy<0 scrolls down; -10 is about half a screen, -20 a full screen; to jump to the top or bottom use cmd+up / cmd+down)
         {"type":"text"} {"key":"cmd+s"} {"hold":["w",1.5]} (hold keys for games, max 5 s) {"open":"App name or https URL"} {"wait":0.5}
         {"path":[x1,y1,x2,y2,x3,y3,...]} (one mouse-down drag through all points: freehand drawing, curves)
@@ -252,7 +254,13 @@ public final class Agent: @unchecked Sendable {
         if await input.yieldToUser(cancelled: { Task.isCancelled }) { status("Resuming", speak: false) }
         if let c = chosenDisplay, Screen.displayID() != c { chosenDisplay = nil }
         let zoom = zoomRegion; zoomRegion = nil
+        // The UI element list is read while the screenshot is taken (about 0.15 s once an app's tree exists).
+        let frontPid = InputDriver.appInFront()?.processIdentifier
+        let elementArea = zoom ?? CGDisplayBounds(chosenDisplay ?? Screen.displayID())
+        let elementTask = Task.detached { UIElements.collect(app: frontPid, area: elementArea) }
         let frame = try await Screen.capture(maxWidth: zoom == nil ? settings.screenshotWidth : 1600, display: chosenDisplay, region: zoom)
+        let shotArea = CGRect(origin: frame.origin, size: frame.screenSize)
+        elements = settings.dryRun ? [] : await elementTask.value.filter { shotArea.contains($0.center) }
         try Task.checkCancellation()
         if frame.displayID != displayID, zoom == nil { displayID = frame.displayID; emit(.display(CGRect(origin: frame.origin, size: frame.screenSize))) }
         let unchanged = frame.hash == lastSentHash && newMessages.isEmpty && !verifying
@@ -278,6 +286,12 @@ public final class Agent: @unchecked Sendable {
         text += "\n(\(Screen.focusSummary()); screenshot \(Int(w))x\(Int(h))"
         text += unchanged ? "; screen unchanged since your last step)" : ")"
         if zoom != nil { text += "\nThis screenshot is the ZOOMED area you asked for, sharper; use coordinates in this image as usual. The next step shows the whole screen again." }
+        if !elements.isEmpty {
+            let sx = Double(frame.pixelSize.width) / Double(frame.screenSize.width), sy = Double(frame.pixelSize.height) / Double(frame.screenSize.height)
+            text += "\nUI elements here (click one exactly with {\"press\":n}; (x,y) are this screenshot's pixels): " + elements.enumerated().map { n, e in
+                "\(n + 1) \(e.role) \"\(e.label)\" (\(Int((e.center.x - frame.origin.x) * sx)),\(Int((e.center.y - frame.origin.y) * sy)))"
+            }.joined(separator: "; ")
+        }
         let screens = Screen.displays()
         if screens.count > 1 {
             let current = screens.first { $0.id == frame.displayID }?.number
@@ -433,6 +447,11 @@ public final class Agent: @unchecked Sendable {
         let t = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         var r = Review()
         if t.isEmpty { r.problem = "the reply was empty."; return r }
+        // Degenerate output (fake tool-call markup, a word repeated over and over) is never an answer to speak.
+        let words = t.split(whereSeparator: \.isWhitespace)
+        if t.contains("<invoke") || t.contains("</invoke>") || t.contains("<parameter") || (words.count >= 12 && Set(words.prefix(40)).count <= 3) {
+            r.problem = "the reply was garbled (tool-call markup or repeated text). Reply with the JSON object only."; return r
+        }
         guard let obj = StreamingActionParser.parseReply(t) else {
             if t.contains("{") { r.problem = "the reply was cut off or is not valid JSON. Send one complete JSON object with at most 5 actions." }
             else { r.prose = true; r.problem = "it was plain text. Reply with the JSON object only." }
@@ -452,9 +471,9 @@ public final class Agent: @unchecked Sendable {
         return r
     }
 
-    static let actionNames = ["screen", "zoom", "open", "click", "double", "right", "move", "drag", "scroll", "path", "window", "type", "key", "hold", "wait",
+    static let actionNames = ["press", "screen", "zoom", "open", "click", "double", "right", "move", "drag", "scroll", "path", "window", "type", "key", "hold", "wait",
                               "label", "arrow", "circle", "checklist", "check", "clear", "style", "confirm", "handoff", "remember"]
-    static let aliases = ["press": "key", "keys": "key", "hotkey": "key", "shortcut": "key", "text": "type", "write": "type",
+    static let aliases = ["keys": "key", "hotkey": "key", "shortcut": "key", "text": "type", "write": "type",
                           "double_click": "double", "doubleclick": "double", "right_click": "right", "rightclick": "right",
                           "left_click": "click", "sleep": "wait", "launch": "open", "url": "open"]
 
@@ -462,7 +481,12 @@ public final class Agent: @unchecked Sendable {
     /// and maps common alternative names (press, text, sleep...) to Altitude's.
     static func expand(_ a: [String: Any]) -> [[String: Any]] {
         var named: [String: Any] = [:]
-        for (k, v) in a { named[aliases[k.lowercased()] ?? k.lowercased()] = v }
+        for (k, v) in a {
+            var name = aliases[k.lowercased()] ?? k.lowercased()
+            // {"press":4} is UI element 4; {"press":"Return"} is a key.
+            if name == "press", let str = v as? String, Double(str) == nil { name = "key" }
+            named[name] = v
+        }
         let found = actionNames.filter { named[$0] != nil }
         if found.count <= 1 { return [named] }
         return found.map { [$0: named[$0]!] }
@@ -485,6 +509,7 @@ public final class Agent: @unchecked Sendable {
         case "click", "double", "right", "move": return points(2)
         case "drag", "arrow": return points(4)
         case "zoom": return n.count >= 4 ? points(2) : "zoom needs [x,y,w,h]"
+        case "press": return nums([v]).isEmpty ? "press needs the element's number" : nil
         case "screen": return v is String || !nums([v]).isEmpty ? nil : "screen needs a number"
         case "scroll": return n.count >= 3 ? points(2) : "scroll needs [x,y,dy]"
         case "circle": return n.count >= 3 ? points(2) : "circle needs [x,y,r]"
@@ -502,7 +527,7 @@ public final class Agent: @unchecked Sendable {
         }
     }
 
-    static let screenChanging: Set<String> = ["screen", "zoom", "click", "double", "right", "drag", "path", "type", "key", "hold", "open", "scroll", "window", "handoff"]
+    static let screenChanging: Set<String> = ["press", "screen", "zoom", "click", "double", "right", "drag", "path", "type", "key", "hold", "open", "scroll", "window", "handoff"]
 
     static func compactJSON(_ o: [String: Any], fallback: String) -> String {
         guard !o.isEmpty, let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return fallback }
@@ -578,6 +603,12 @@ public final class Agent: @unchecked Sendable {
             }
             guard InputDriver.open(o) else { return "no app or link named \"\(o)\" could be opened" }
             try await Task.sleep(nanoseconds: 600_000_000)
+        }
+        else if let v = a["press"] {
+            guard let n = nums([v]).first.map(Int.init), n >= 1, n <= elements.count else { return "no UI element \(v) in this step's list" }
+            let e = elements[n - 1]
+            describe("press \(n) \(e.role) \(e.label.prefix(30))")
+            await input.click(e.center)
         }
         else if let v = a["screen"] {
             let list = Screen.displays()

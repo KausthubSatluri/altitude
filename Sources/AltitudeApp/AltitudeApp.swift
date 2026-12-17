@@ -85,6 +85,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if args0[i + 1] == "kokoro" { AppModel.shared.downloadVoice() }
                 else if let m = WhisperModel.all.first(where: { $0.id == args0[i + 1] }) { AppModel.shared.download(m) }
             }
+            // `--ax-dump <file>`: write the element list the model would get (front app, pointer's display) and quit.
+            if let i = args0.firstIndex(of: "--ax-dump"), i + 1 < args0.count {
+                let out = args0[i + 1]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    let area = Screen.displays().reduce(CGRect.null) { $0.union($1.bounds) }
+                    let app = InputDriver.appInFront()
+                    let t0 = Date()
+                    let els = UIElements.collect(app: app?.processIdentifier, area: area)
+                    let t1 = Date(); _ = UIElements.collect(app: app?.processIdentifier, area: area)
+                    let t2 = Date(); _ = UIElements.menuExtras(area: area)
+                    let t3 = Date()
+                    let timing = String(format: " second: %.3fs menu: %.3fs", t2.timeIntervalSince(t1), t3.timeIntervalSince(t2))
+                    var text = "app: \(app?.localizedName ?? "?") area: \(area) took: \(String(format: "%.3f", Date().timeIntervalSince(t0)))s count: \(els.count)\(timing)\n"
+                    for (n, e) in els.enumerated() { text += "\(n + 1) \(e.role) \"\(e.label)\" \(Int(e.frame.midX)),\(Int(e.frame.midY))\n" }
+                    try? text.write(toFile: out, atomically: true, encoding: .utf8)
+                    exit(0)
+                }
+            }
             // `--scroll-test <line|pixel|cont> <amount>`: post one scroll at the pointer and quit (tuning scroll events).
             if let i = args0.firstIndex(of: "--scroll-test"), i + 2 < args0.count, let amt = Int32(args0[i + 2]) {
                 let p = CGEvent(source: nil)?.location ?? .zero
