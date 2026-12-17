@@ -216,6 +216,19 @@ public final class Listener: @unchecked Sendable {
     /// Local SkyDive: Parakeet, when loaded, transcribes the turn (and the live drafts) instead of Whisper.
     public var parakeet: Parakeet?
 
+    /// Only your voice: with a voice check and your enrolled voice set, audio that isn't you (a video, music,
+    /// other people) is dropped before it's transcribed.
+    public var voice: VoicePrint?
+    public var profile: [Float]?
+    /// Voice setup: while set, each finished turn's audio goes here instead of being transcribed and sent.
+    public var onEnroll: (@Sendable ([Float]) -> Void)?
+    /// A turn dropped because it wasn't your voice (similarity), for the log.
+    public var onIgnored: (@Sendable (Float) -> Void)?
+    private var heardYou = false
+    private var checkedAt = 0
+    static let window = 24000   // 1.5 s of audio per in-turn voice check
+    static let hop = 12000      // checked every 0.75 s
+
     public init(whisper: Whisper) { self.whisper = whisper }
 
     public static func requestPermission(_ done: @escaping @Sendable (Bool) -> Void) {
@@ -255,10 +268,21 @@ public final class Listener: @unchecked Sendable {
     /// Throws away what you've said this turn (Esc): nothing is sent.
     public func discard() { queue.async { if self.speaking { self.reset(); self.onSpeaking?(false) } } }
 
-    private func reset() { segment = []; speaking = false; quietSamples = 0; partialAt = 0; lastDraft = ""; utterance += 1; live?.cancel() }
+    private func reset() { segment = []; heardYou = false; checkedAt = 0; speaking = false; quietSamples = 0; partialAt = 0; lastDraft = ""; utterance += 1; live?.cancel() }
 
-    private func endTurn() {
+    fileprivate func dropNotYou(_ sim: Float, keep: [Float]) {
+        reset(); onSpeaking?(false); onIgnored?(sim)
+        segment = keep
+    }
+
+    fileprivate func endTurn() {
         let audio = segment
+        if let enroll = onEnroll { reset(); onSpeaking?(false); live?.cancel(); if audio.count > 16000 { enroll(audio) }; return }
+        // The whole turn is checked too: a single 1.5 s piece of a video can pass by chance.
+        if let vp = voice, let p = profile, Double(audio.count) / 16000 >= VoicePrint.minSeconds, let e = vp.embed(audio) {
+            let sim = VoicePrint.similarity(e, p)
+            if sim < VoicePrint.threshold { reset(); onSpeaking?(false); onIgnored?(sim); return }
+        }
         // Apple's recognizer has been transcribing all along: collecting its text takes ~0.1 s.
         var text = live?.finish(timeout: 1.5) ?? ""
         reset()
@@ -300,6 +324,7 @@ public final class Listener: @unchecked Sendable {
         if speaking {
             segment += samples
             live?.append(samples)
+            if checkVoice() { return }
             if Double(quietSamples) / 16000 >= Self.endOfTurn(after: lastDraft, base: silence) || segment.count > Self.maxTurn { endTurn() }
             // First draft after 1.2 s: shorter clips make Whisper repeat itself ("open my, open my").
             else if live == nil, !partialBusy, segment.count >= 19200, segment.count - partialAt >= 16000 * 7 / 10 {
@@ -321,6 +346,23 @@ public final class Listener: @unchecked Sendable {
             // Keep ~0.25 s of pre-roll so the first syllable isn't clipped.
             segment = Array((segment + samples).suffix(4000))
         }
+    }
+}
+
+extension Listener {
+    /// Checks the latest 1.5 s of a turn against your voice. Sound that isn't you never ends on its own (a video keeps
+    /// playing), so: not you yet → drop it and keep listening; you, then not you → your turn is over. True if it acted.
+    fileprivate func checkVoice() -> Bool {
+        guard onEnroll == nil, let vp = voice, let p = profile, segment.count >= Self.window, segment.count - checkedAt >= Self.hop else { return false }
+        checkedAt = segment.count
+        guard let e = vp.embed(Array(segment.suffix(Self.window))) else { return false }
+        let sim = VoicePrint.similarity(e, p)
+        if sim >= VoicePrint.threshold { heardYou = true; return false }
+        // You stopped and the video carries on: end your turn, without the newest 0.75 s (mostly the video).
+        if heardYou { segment = Array(segment.dropLast(Self.hop)); endTurn(); return true }
+        let tail = Array(segment.suffix(8000))   // keep 0.5 s: you may have just started talking over it
+        dropNotYou(sim, keep: tail)
+        return true
     }
 }
 

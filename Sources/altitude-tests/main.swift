@@ -22,6 +22,37 @@ if CommandLine.arguments.dropFirst().first == "cli" {
     exit(0)
 }
 
+// `altitude-tests voices <dir>`: enroll from enroll*.wav, then how close every other clip (and 1.5 s pieces) is to that voice.
+if CommandLine.arguments.dropFirst().first == "voices", CommandLine.arguments.count >= 3 {
+    let dir = URL(fileURLWithPath: CommandLine.arguments[2])
+    func load(_ u: URL) -> [Float] {
+        guard let f = try? AVAudioFile(forReading: u, commonFormat: .pcmFormatFloat32, interleaved: false),
+              let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)), (try? f.read(into: b)) != nil,
+              let ch = b.floatChannelData?[0] else { return [] }
+        return Array(UnsafeBufferPointer(start: ch, count: Int(b.frameLength)))
+    }
+    let vp = try VoicePrint()
+    let files = (try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)).filter { $0.pathExtension == "wav" }.sorted { $0.path < $1.path }
+    let t0 = Date()
+    let prof = VoicePrint.profile(from: files.filter { $0.lastPathComponent.hasPrefix("enroll") }.compactMap { vp.embed(load($0)) })!
+    print(String(format: "enrolled in %.2fs, dim %d, threshold %.2f", Date().timeIntervalSince(t0), vp.dim, VoicePrint.threshold))
+    var clips: [(String, [Float])] = files.filter { !$0.lastPathComponent.hasPrefix("enroll") }.map { ($0.deletingPathExtension().lastPathComponent, load($0)) }
+    if let me = clips.first(where: { $0.0 == "me_a" })?.1, let bg = clips.first(where: { $0.0 == "other_daniel" })?.1 {
+        let n = min(me.count, bg.count)
+        clips.append(("me_a + daniel at half volume", (0..<n).map { me[$0] + 0.5 * bg[$0] }))
+        clips.append(("daniel + me_a at a quarter", (0..<n).map { bg[$0] + 0.25 * me[$0] }))
+    }
+    for (name, x) in clips {
+        let t = Date()
+        let whole = vp.embed(x).map { VoicePrint.similarity($0, prof) } ?? -1
+        let ms = Date().timeIntervalSince(t) * 1000
+        let pieces = stride(from: 0, to: max(0, x.count - 24000 + 1), by: 24000).compactMap { vp.embed(Array(x[$0..<($0 + 24000)])).map { VoicePrint.similarity($0, prof) } }
+        print(String(format: "%-30@ whole %.2f (%@) %.0f ms | 1.5 s pieces: %@", name as NSString, whole, whole >= VoicePrint.threshold ? "YOU" : "ignored", ms,
+                     pieces.map { String(format: "%.2f", $0) }.joined(separator: " ")))
+    }
+    exit(0)
+}
+
 // `altitude-tests say <out.wav> <voice> <text>`: Kokoro to a WAV file (demo-video voice-overs).
 if CommandLine.arguments.dropFirst().first == "say", CommandLine.arguments.count >= 5 {
     let a = CommandLine.arguments
@@ -73,6 +104,15 @@ func hear() throws {
         ready.wait()
         l.live = box.t
         print(box.t == nil ? "(Apple live speech unavailable: Whisper only)" : "(Apple live speech on; Whisper is the fallback)")
+    }
+    // ALTITUDE_VOICEPRINT=<dir>: only your voice, enrolled from <dir>/enroll*.wav.
+    if let dir = ProcessInfo.processInfo.environment["ALTITUDE_VOICEPRINT"] {
+        let vp = try VoicePrint()
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir).filter { $0.hasPrefix("enroll") }.sorted()
+        l.voice = vp
+        l.profile = VoicePrint.profile(from: try files.compactMap { vp.embed(try readWAV(dir + "/" + $0)) })
+        l.onIgnored = { sim in print(String(format: "  [ignored: not your voice, match %.2f]", sim)) }
+        print("(only your voice: enrolled from \(files.count) clips)")
     }
     var audio: [Float] = []
     for item in a[3...] {

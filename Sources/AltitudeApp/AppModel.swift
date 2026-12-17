@@ -37,6 +37,11 @@ final class AppModel: ObservableObject {
     private var listener: Listener?
     private var whisper: Whisper?
     private var parakeet: Parakeet?
+    private var voicePrint: VoicePrint?
+    /// Voice setup: which sentence you're reading (0...2), nil when not running.
+    @Published var voiceSetup: Int?
+    @Published var hasVoiceProfile = VoicePrint.loadProfile() != nil
+    private var setupClips: [[Float]] = []
     /// Whisper model the listener should hold: the chosen one for the Whisper engine, else the small built-in
     /// backup (Parakeet and Apple speech do the real work, so the 547 MB Turbo model isn't loaded).
     private var expectedWhisper: WhisperModel {
@@ -68,7 +73,62 @@ final class AppModel: ObservableObject {
         }
         agent?.settings = settings
         agent?.input.speed = settings.actionSpeed
+        VoicePrint.threshold = Float(settings.voiceMatch)
+        if voiceSetup == nil { listener?.voice = settings.onlyMyVoice ? voicePrint : nil }
     }
+
+    // MARK: Only your voice
+
+    private func loadVoicePrint() {
+        guard voicePrint == nil, VoicePrint.installed else { return }
+        do { voicePrint = try VoicePrint(); log("voice: voice check loaded") } catch { log("voice: voice check unavailable: \(error.localizedDescription)") }
+    }
+
+    func startVoiceSetup() {
+        if !VoicePrint.installed {
+            guard downloads["voiceprint"] == nil else { return }
+            fetch("voiceprint", "the voice check") { progress in try await VoicePrint.download(progress: progress) }
+            return
+        }
+        loadVoicePrint()
+        guard voicePrint != nil else { show(reply: "The voice check couldn't load."); return }
+        setupClips = []; voiceSetup = 0
+        if !voiceMode { startListening() }
+        attachSetup()
+    }
+
+    private func attachSetup() {
+        guard voiceSetup != nil else { return }
+        guard let l = listener else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.attachSetup() }; return }
+        l.voice = nil
+        l.onEnroll = { audio in Task { @MainActor in self.addSetupClip(audio) } }
+    }
+
+    private func addSetupClip(_ audio: [Float]) {
+        guard voiceSetup != nil, let vp = voicePrint else { return }
+        guard Double(audio.count) / 16000 >= 1.5, vp.embed(audio) != nil else { show(reply: "That was too short. Read the whole sentence."); return }
+        setupClips.append(audio)
+        if setupClips.count < VoicePrint.setupSentences.count { voiceSetup = setupClips.count; return }
+        let embeddings = setupClips.compactMap { vp.embed($0) }
+        guard let p = VoicePrint.profile(from: embeddings) else { cancelVoiceSetup(); return }
+        let spread = embeddings.map { VoicePrint.similarity($0, p) }
+        log("voice: voice set up; sentence matches " + spread.map { String(format: "%.2f", $0) }.joined(separator: " "))
+        VoicePrint.saveProfile(p)
+        hasVoiceProfile = true
+        finishSetup(p)
+        show(reply: "Got your voice. I'll ignore other voices and audio from now on.")
+    }
+
+    func cancelVoiceSetup() { finishSetup(VoicePrint.loadProfile()) }
+
+    private func finishSetup(_ p: [Float]?) {
+        voiceSetup = nil; setupClips = []
+        listener?.onEnroll = nil
+        listener?.profile = p
+        listener?.voice = settings.onlyMyVoice ? voicePrint : nil
+    }
+
+    func forgetVoice() { VoicePrint.clearProfile(); hasVoiceProfile = false; listener?.profile = nil }
 
     func rebuildAgent() {
         agent?.stop()
@@ -231,6 +291,10 @@ final class AppModel: ObservableObject {
                     case .whisper:
                         l.parakeet = nil; l.live = nil
                     }
+                    self.loadVoicePrint()
+                    l.profile = VoicePrint.loadProfile()
+                    l.voice = self.settings.onlyMyVoice && self.voiceSetup == nil ? self.voicePrint : nil
+                    l.onIgnored = { sim in Task { @MainActor in self.log(String(format: "voice: ignored audio that isn't your voice (match %.2f)", sim)) } }
                     l.onText = { t in Task { @MainActor in self.hear(t, final: true); self.send(t) } }
                     l.onPartial = { t in Task { @MainActor in self.hear(t, final: false) } }
                     l.onLevel = { v in Task { @MainActor in self.speakingLevel = v } }
@@ -310,6 +374,7 @@ final class AppModel: ObservableObject {
                 try await job { p in Task { @MainActor in if self.downloads[key] != nil { self.downloads[key] = p } } }
                 log("download: \(key) done")
                 if key == "kokoro" { speaker.unload() }
+                if key == "voiceprint" { startVoiceSetup() }
             } catch {
                 log("download: \(key) failed: \(error.localizedDescription)")
                 downloadError = "Couldn't download \(what): \(error.localizedDescription)"

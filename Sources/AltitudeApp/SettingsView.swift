@@ -188,6 +188,33 @@ struct VoiceSettings: View {
                 Text("Recommended for this Mac (\(WhisperModel.chip), \(WhisperModel.ramGB) GB). What you say appears under Altitude as you talk.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Only listen to my voice", isOn: $model.settings.onlyMyVoice)
+                if let p = model.downloads["voiceprint"] {
+                    ProgressView(value: p) { Text("Downloading the voice check… \(Int(p * 100))%").font(.caption) }
+                } else if let i = model.voiceSetup {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Read this aloud (\(i + 1) of \(VoicePrint.setupSentences.count)):").font(.caption).foregroundStyle(.secondary)
+                        Text("“\(VoicePrint.setupSentences[i])”").font(.title3.weight(.semibold))
+                        Button("Cancel") { model.cancelVoiceSetup() }
+                    }.padding(.vertical, 4)
+                } else {
+                    HStack {
+                        Button(model.hasVoiceProfile ? "Set up my voice again" : "Set up my voice") { model.startVoiceSetup() }
+                        if model.hasVoiceProfile { Button("Forget my voice") { model.forgetVoice() } }
+                    }
+                    if model.settings.onlyMyVoice {
+                        Slider(value: $model.settings.voiceMatch, in: 0.25...0.65) { Text("Strictness") }
+                    }
+                }
+            } header: {
+                Text("Only my voice")
+            } footer: {
+                Text(model.hasVoiceProfile
+                     ? "Altitude ignores speech that isn't you: videos, music, a TV, other people. If it starts ignoring you, lower Strictness or set up your voice again."
+                     : "Read three short sentences so Altitude learns your voice. Then it ignores videos, music and other people. Your voice stays on this Mac (\(VoicePrint.megabytes) MB download).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Spoken replies (Kokoro, runs on this Mac)") {
                 Toggle("Speak replies aloud", isOn: $model.settings.speakReplies)
                     .onChange(of: model.settings.speakReplies) { _, on in if on && !Kokoro.installed { model.downloadVoice() } }

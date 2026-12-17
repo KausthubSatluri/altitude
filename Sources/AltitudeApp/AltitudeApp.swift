@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import AltitudeCore
 import Carbon.HIToolbox
@@ -84,6 +85,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let i = args0.firstIndex(of: "--download"), i + 1 < args0.count {
                 if args0[i + 1] == "kokoro" { AppModel.shared.downloadVoice() }
                 else if let m = WhisperModel.all.first(where: { $0.id == args0[i + 1] }) { AppModel.shared.download(m) }
+            }
+            // `--mic-test <file> <seconds> <0|1>`: write the mic level every 0.1 s, with Apple's voice processing off or on.
+            if let i = args0.firstIndex(of: "--mic-test"), i + 3 < args0.count {
+                let out = args0[i + 1], secs = Double(args0[i + 2]) ?? 5, vp = args0[i + 3] == "1"
+                let engine = AVAudioEngine(), input = engine.inputNode
+                if vp { do { try input.setVoiceProcessingEnabled(true) } catch { try? "vp error \(error)".write(toFile: out, atomically: true, encoding: .utf8); exit(1) } }
+                let fmt = input.outputFormat(forBus: 0)
+                let lock = NSLock(); nonisolated(unsafe) var lines: [String] = ["format \(fmt)"]
+                nonisolated(unsafe) var acc: [Float] = []
+                input.installTap(onBus: 0, bufferSize: 4800, format: fmt) { buf, _ in
+                    guard let ch = buf.floatChannelData?[0] else { return }
+                    let n = Int(buf.frameLength); var sum: Float = 0
+                    for k in 0..<n { sum += ch[k] * ch[k] }
+                    lock.withLock { acc.append(sqrt(sum / Float(max(1, n)))); if acc.count >= 1 { lines.append(String(format: "%.4f", acc.reduce(0, +) / Float(acc.count))); acc = [] } }
+                }
+                engine.prepare()
+                do { try engine.start() } catch { lock.withLock { lines.append("start error \(error)") } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + secs) {
+                    engine.stop()
+                    try? lock.withLock { lines }.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8); exit(0)
+                }
             }
             // `--ax-find <text> <file>`: write the raw Accessibility path of elements in the front app whose text matches.
             if let i = args0.firstIndex(of: "--ax-find"), i + 2 < args0.count {
