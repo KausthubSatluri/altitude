@@ -10,6 +10,18 @@ if CommandLine.arguments.dropFirst().first == "bench" {
     exit(0)
 }
 
+// `altitude-tests cli <n>`: n back-to-back calls to the active CLI provider, timed (a step that never returns shows here).
+if CommandLine.arguments.dropFirst().first == "cli" {
+    let n = Int(CommandLine.arguments.dropFirst(2).first ?? "") ?? 10
+    let client = ChatClient(Settings.load().active)
+    for i in 1...n {
+        let t0 = Date()
+        let (r, _) = try await client.stream([ChatMessage(.system, "Reply with JSON only."), ChatMessage(.user, "Reply {\"n\":\(i)}")]) { _ in }
+        print(String(format: "%2d %.2f s %@", i, Date().timeIntervalSince(t0), r.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+    exit(0)
+}
+
 // `altitude-tests say <out.wav> <voice> <text>`: Kokoro to a WAV file (demo-video voice-overs).
 if CommandLine.arguments.dropFirst().first == "say", CommandLine.arguments.count >= 5 {
     let a = CommandLine.arguments

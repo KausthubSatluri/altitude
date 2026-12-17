@@ -81,9 +81,11 @@ final class AppModel: ObservableObject {
 
     // MARK: Agent events
 
-    /// `ALTITUDE_EVENT_LOG=<file>`: append every agent event (end-to-end tests).
+    /// Every agent event, for diagnosing stuck or odd runs: ~/Library/Logs/Altitude.log (restarted past 5 MB),
+    /// or `ALTITUDE_EVENT_LOG=<file>` (end-to-end tests).
     private let eventLog: FileHandle? = {
-        guard let path = ProcessInfo.processInfo.environment["ALTITUDE_EVENT_LOG"] else { return nil }
+        let path = ProcessInfo.processInfo.environment["ALTITUDE_EVENT_LOG"] ?? NSHomeDirectory() + "/Library/Logs/Altitude.log"
+        if ((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0) ?? 0 > 5_000_000 { try? FileManager.default.removeItem(atPath: path) }
         if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
         return FileHandle(forWritingAtPath: path)
     }()

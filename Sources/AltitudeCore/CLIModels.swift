@@ -105,13 +105,16 @@ public enum CLIModel {
                 // before its `result` line. Nothing after the reply is needed, so stop there.
                 if config.kind == .claudeCode, !text.isEmpty, Self.isMessageStop(o) { job.process.terminate(); break }
             }
-            job.process.waitUntilExit()
+            // Not waitUntilExit(): after terminate() it can miss the exit and block forever (the step never
+            // returns and Altitude stops taking requests). Poll briefly instead; a CLI still running is ended.
+            for _ in 0..<100 where job.process.isRunning { try? await Task.sleep(nanoseconds: 20_000_000) }
+            if job.process.isRunning { kill(job.process.processIdentifier, SIGKILL) }
             if let failure { throw ProviderError(message: "\(config.name): \(failure.prefix(400))") }
             if text.isEmpty && Date().timeIntervalSince(started) >= timeout {
                 throw ProviderError(message: "\(config.name) didn't answer within \(Int(timeout)) seconds.")
             }
-            if text.isEmpty && job.process.terminationStatus != 0 {
-                throw ProviderError(message: "\(config.name) exited with status \(job.process.terminationStatus). Is it signed in? Run `\(config.kind == .claudeCode ? "claude" : "codex")` once in Terminal.")
+            if text.isEmpty && (job.process.isRunning || job.process.terminationStatus != 0) {
+                throw ProviderError(message: "\(config.name) gave no answer. Is it signed in? Run `\(config.kind == .claudeCode ? "claude" : "codex")` once in Terminal.")
             }
             return (text, usage)
         } onCancel: { job.process.terminate() }
