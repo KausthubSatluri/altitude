@@ -317,8 +317,13 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
     check(r.prompts.count == 1 && !r.events.contains { $0.hasPrefix("error(") }, "a question waits for the user instead of looping")
     r = await replay([step, #"{"seen":"x","actions":[],"done":false}"#, #"{"actions":[],"done":false}"#, #"{"actions":[],"done":false}"#])
     check(r.prompts[2].contains("You sent no actions") && r.events.contains { $0.contains("stopped making progress") }, "a stalled model is nudged, then stopped with a reason")
+    r = await replay(Array(repeating: step, count: 8) + [#"{"actions":[],"done":true}"#, done])
+    check(r.prompts.count == 10 && r.prompts[9].contains("You said the task is done"), "a long task re-checks once before ending (\(r.prompts.count): \(r.prompts.last ?? ""))")
     r = await replay([step, step, step, #"{"say":"Done.","actions":[],"done":true}"#, done])
-    check(r.prompts.count == 5 && r.prompts[4].contains("You said the task is done"), "a long task re-checks once before ending (\(r.prompts.count): \(r.prompts.last ?? ""))")
+    check(r.prompts.count == 4, "a short task or a spoken answer ends without a re-check")
+    check(r.prompts[3].contains("exactly the same actions three times"), "the same click three steps running is called out")
+    r = await replay([#"{"seen":"list","found":"Asahi Ramen 4.9 Brookline","actions":[{"click":[10,10]}],"note":"read list","done":false}"#, step, done])
+    check(r.prompts[1].contains("Asahi Ramen 4.9 Brookline") && r.prompts[2].contains("Asahi Ramen 4.9 Brookline"), "facts found on one screen are carried to later steps")
     r = await replay([#"{"plan":"open app; type; save","actions":[{"move":[5,5]}],"done":false}"#, done])
     check(r.prompts[1].contains("Your plan: open app; type; save"), "the plan is shown back every step")
     check(r.prompts[0].hasPrefix("NEW REQUEST") && !r.prompts[1].contains("NEW REQUEST"), "a new request is marked once, so old tasks aren't redone")
@@ -335,6 +340,19 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
         check(!ds.isEmpty && ds[0].number == 1 && ds.allSatisfy { !$0.name.isEmpty }, "screens are listed (\(ds.map(\.name)))")
         check(Agent.problem(["zoom": [1, 2]], width: 100, height: 100) != nil && Agent.problem(["zoom": [1, 2, 30, 30]], width: 100, height: 100) == nil, "zoom needs x,y,w,h")
         check(Agent.problem(["screen": 2], width: 100, height: 100) == nil && Agent.problem(["screen": "monitor"], width: 100, height: 100) == nil, "screen takes a number or a name")
+    }
+
+    // A long multi-part request keeps its last part on later steps.
+    do {
+        var s = Settings(); s.dryRun = true; s.useMemory = false
+        let agent = Agent(settings: s)
+        let seen = Script([step, done])
+        agent.scriptedModel = { seen.next($0) }
+        let long = String(repeating: "find three places and write them in a new note, ", count: 6) + "then draft an email to myself"
+        agent.send(long)
+        for _ in 0..<200 where agent.isRunning || seen.lock.withLock({ seen.prompts.isEmpty }) { try? await Task.sleep(nanoseconds: 50_000_000) }
+        let p = seen.lock.withLock { seen.prompts }
+        check(p.count >= 2 && p[1].contains("then draft an email to myself"), "a long request isn't cut short on later steps")
     }
 
     // A request split by a pause: the second half arrives while the model is answering the first.

@@ -12,10 +12,19 @@ public final class InputDriver: @unchecked Sendable {
     public var onCursor: (@Sendable (CGPoint, Gesture) -> Void)?
     /// Keystrokes go to this app when set (see `keyboardTarget`), else to whatever has keyboard focus.
     public var keyTarget: pid_t?
-    private func postKey(_ e: CGEvent) { ignoreKeysUntil = Date() + 1.5; if let p = keyTarget { e.postToPid(p) } else { e.post(tap: .cghidEventTap) } }
+    private func postKey(_ e: CGEvent) {
+        ignoreKeysUntil = Date() + 1.5
+        // Posted to a process, keys never reach Save/Open dialogs (they run in a separate system process), so a
+        // file name typed there went nowhere. When the target app is in front, type like a real keyboard instead.
+        if let p = keyTarget, NSWorkspace.shared.frontmostApplication?.processIdentifier != p { e.postToPid(p) }
+        else { e.post(tap: .cghidEventTap) }
+    }
     /// Keystrokes before this moment aren't "the user typing": our own, or the Return that just sent Altitude a request.
     public var ignoreKeysUntil = Date.distantPast
     private var agentPoint: CGPoint?
+    /// The app whose window the agent last clicked: keystrokes go there. With two screens the "frontmost" app is
+    /// often the one on the other screen, and typing landed in it (a Save dialog's name never changed).
+    public var clickPid: pid_t?
 
     public init() {}
 
@@ -78,7 +87,19 @@ public final class InputDriver: @unchecked Sendable {
         await move(to: p)
         // A click on a window that isn't in front only brings it forward in Firefox-based browsers (Zen)
         // and many other apps, so the click itself is lost. Bring it forward first, then click.
-        if !dryRun, await Self.raiseWindow(at: p) { try? await Task.sleep(nanoseconds: 200_000_000) }
+        clickPid = await Self.appAt(p)
+        if !dryRun, await Self.raiseWindow(at: p) {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            // macOS can refuse one app activating another; then do what "open App" does, which it allows.
+            if let pid = clickPid, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid,
+               let url = NSRunningApplication(processIdentifier: pid)?.bundleURL {
+                let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+                _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+                for _ in 0..<12 where NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { try? await Task.sleep(nanoseconds: 50_000_000) }
+                _ = await Self.raiseWindow(at: p)   // that brings its main window: raise the one under the click again
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
         onCursor?(p, right ? .rightClick : (count > 1 ? .doubleClick : .click))
         let (down, up, btn): (CGEventType, CGEventType, CGMouseButton) = right ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
         for n in 1...max(1, count) {
@@ -161,6 +182,29 @@ public final class InputDriver: @unchecked Sendable {
         return pid
     }
 
+    /// Where the agent's keystrokes go: the app it last clicked in (brought to the front first), else `keyboardTarget()`.
+    @MainActor public func agentKeyTarget() async -> pid_t? {
+        guard let p = clickPid, let app = NSRunningApplication(processIdentifier: p), !app.isTerminated else { return await Self.keyboardTarget() }
+        if !app.isActive {
+            app.activate()
+            for _ in 0..<20 where !app.isActive { try? await Task.sleep(nanoseconds: 25_000_000) }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+        return p
+    }
+
+    /// The owner of the top normal window under a point (not Altitude).
+    @MainActor static func appAt(_ p: CGPoint) -> pid_t? {
+        let me = getpid()
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me, let b = w[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: b), r.contains(p) else { continue }
+            return pid
+        }
+        return nil
+    }
+
     /// The app you're working in: the frontmost one, or when that's Altitude, the owner of the top window.
     static func appInFront() -> NSRunningApplication? {
         let me = getpid()
@@ -204,7 +248,11 @@ public final class InputDriver: @unchecked Sendable {
         // One "line" event moves a browser only a few pixels, so dy=-5 barely scrolled and the model kept
         // retrying. dy counts 50-point steps (-20 is about a full screen), sent as small pixel events.
         guard !dryRun else { return }
-        var left = dy * 50
+        // Direction: synthetic wheel events follow the "natural scrolling" setting, so with it on (the default) a
+        // positive value scrolls down. The sign was backwards: "scroll down" scrolled up, and at the top of a
+        // page nothing moved at all.
+        let natural = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["com.apple.swipescrolldirection"] as? Bool ?? true
+        var left = (natural ? -dy : dy) * 50
         while left != 0 {
             let part = left > 0 ? min(left, 100) : max(left, -100)
             left -= part

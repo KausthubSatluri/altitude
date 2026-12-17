@@ -93,7 +93,7 @@ public struct ContextWindow {
 
     public mutating func append(user: String, reply: String, note: String) {
         // Store replies compactly: a long reply only needs its gist for later steps.
-        turns.append(Turn(user: String(user.prefix(600)), reply: String(reply.prefix(500)), note: note))
+        turns.append(Turn(user: String(user.prefix(1800)), reply: String(reply.prefix(500)), note: note))
         compact()
     }
 

@@ -85,6 +85,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if args0[i + 1] == "kokoro" { AppModel.shared.downloadVoice() }
                 else if let m = WhisperModel.all.first(where: { $0.id == args0[i + 1] }) { AppModel.shared.download(m) }
             }
+            // `--scroll-test <line|pixel|cont> <amount>`: post one scroll at the pointer and quit (tuning scroll events).
+            if let i = args0.firstIndex(of: "--scroll-test"), i + 2 < args0.count, let amt = Int32(args0[i + 2]) {
+                let p = CGEvent(source: nil)?.location ?? .zero
+                let mode = args0[i + 1]
+                for _ in 0..<(mode == "line" ? 1 : 10) {
+                    let e = CGEvent(scrollWheelEvent2Source: nil, units: mode == "line" ? .line : .pixel, wheelCount: 1, wheel1: mode == "line" ? amt : amt / 10, wheel2: 0, wheel3: 0)
+                    if mode == "cont" { e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1) }
+                    e?.location = p
+                    e?.post(tap: .cghidEventTap)
+                    usleep(12000)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(0) }
+            }
             // `--hear <audio file>`: speak to Altitude with a recording instead of the microphone.
             if let i = CommandLine.arguments.firstIndex(of: "--hear"), i + 1 < CommandLine.arguments.count {
                 OverlayController.shared.show()
