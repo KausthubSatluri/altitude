@@ -188,6 +188,7 @@ public final class Agent: @unchecked Sendable {
     var systemPrompt: String {
         var s = """
         You are Altitude. You see the user's Mac in a screenshot each turn and operate it with mouse and keyboard actions, working alongside them.
+        Speed matters: answer immediately without deliberating; think as little as possible.
         Reply with ONE JSON object and nothing else, keys in this order:
         {"status":"2-4 word title of the whole task, the same every turn (e.g. Mow the lawn)","seen":"what the screenshot shows about your last actions' result, max 15 words","plan":"first turn of a multi-step task only: the steps, short, separated by ;","say":"usually empty: only a start line for a long task, an answer, a question or the final result (spoken aloud)","actions":[...],"note":"what you did this turn, max 12 words","done":true|false}
         Coordinates are pixels of this screenshot (its size is given each turn). One action per object:
