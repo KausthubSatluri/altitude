@@ -248,7 +248,7 @@ public final class Agent: @unchecked Sendable {
         2. Batch actions only when you can predict every result (type, then return). After anything that opens, loads, scrolls or selects, stop and look at the next screenshot.
         3. Each turn, first compare the screenshot with what your last actions should have done ("seen"). If something is wrong (wrong text, wrong selection, nothing happened), fix it; if the same action failed twice, try another way.
         4. Keep going until every part of the goal is visibly done or the user says stop. Ongoing goals (play or finish a game, keep doing something, watch for something, repeat until...) are not done after one round. While waiting (an opponent's move, a page loading) use {"wait":2} with done=false. Never reply done=false with no actions unless you are asking the user something.
-        5. done=true only when you only answered, or this screenshot shows every part of the goal done. A reply with actions must set done=false: you see their result next turn. Never repeat a check.
+        5. Be fast: finish in as few turns as possible. Set done=true in the SAME reply as your last actions when their result is certain (opening, switching to or quitting an app, a keyboard shortcut, copy/paste, closing a window or tab, clicking a clearly labelled button or link, typing into a focused field), and put the result in "say" ("Opened Messages."). Only set done=false to look again when the result is uncertain (a search, a page you must read, a form that may reject input, anything you'll need to verify). Also done=true when you only answered. Never repeat a check.
         6. To ask the user something, put the question in "say" (ending with ?) with no actions and done=false. When the user asks where/how, point instead of clicking.
         7. "say" only what the user needs: one short line when you start a longer task, answers, and a one-line result at the end. Never narrate moves or clicks in "say": use "note".
         """
@@ -439,7 +439,9 @@ public final class Agent: @unchecked Sendable {
 
         // A reply that changed the screen can't know it worked: always take one look at the result first.
         let acted = review.actions.contains { !Set($0.keys).isDisjoint(with: Self.screenChanging) }
-        var done = ((obj["done"] as? Bool) ?? false) && !acted
+        // The model may finish in the same reply as certain actions (quit an app, a shortcut): a whole extra
+        // look-and-think round just to confirm made simple requests slower than doing them by hand.
+        var done = ((obj["done"] as? Bool) ?? false) && failed.isEmpty
         if acted { actedSteps += 1; verified = false }
         verifying = false
         // A long task that says "done" gets one fresh look first: models tend to stop games and loops early.
@@ -453,14 +455,14 @@ public final class Agent: @unchecked Sendable {
         if idleSteps > 0 { feedback.append("You sent no actions last step. Act now toward the goal, wait with {\"wait\":2}, or set done=true if it is complete.") }
         // Let the UI settle before the next look: after actions, until two quick captures match (a page finished
         // loading, a menu finished opening), up to 2.5 s. This replaced whole model steps spent on {"wait":2}.
-        try await Task.sleep(nanoseconds: UInt64(settings.actionSpeed == .fast ? 120_000_000 : 250_000_000))
+        try await Task.sleep(nanoseconds: UInt64(settings.actionSpeed == .fast ? 80_000_000 : 120_000_000))
         if acted && !done, settings.dryRun == false {
             var last: UInt64?
             for _ in 0..<10 {
                 guard let h = try? await Screen.capture(maxWidth: 480, display: frame.displayID).hash else { break }
                 if h == last { break }
                 last = h
-                try await Task.sleep(nanoseconds: 250_000_000)
+                try await Task.sleep(nanoseconds: 150_000_000)
             }
         }
         return done
