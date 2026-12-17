@@ -279,6 +279,12 @@ public final class InputDriver: @unchecked Sendable {
         e.post(tap: .cghidEventTap)
     }
 
+    /// True when the app in front is a web browser, so a web link can go into a new tab there by keyboard.
+    public static func browserInFront(for url: URL) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let app = appInFront()?.bundleURL else { return false }
+        return NSWorkspace.shared.urlsForApplications(toOpen: url).contains(app)
+    }
+
     /// Opens an app by name ("Safari", "Notes") or a URL.
     @discardableResult
     public static func open(_ target: String) -> Bool {
