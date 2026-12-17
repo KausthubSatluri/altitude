@@ -341,6 +341,10 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
         check(Agent.problem(["zoom": [1, 2]], width: 100, height: 100) != nil && Agent.problem(["zoom": [1, 2, 30, 30]], width: 100, height: 100) == nil, "zoom needs x,y,w,h")
         check(Agent.review(#"{"actions":[{"press":4}],"done":false}"#, width: 100, height: 100).actions.first?["press"] != nil, "press isn't read as a keyboard key")
         check(Agent.review("<invoke name=\"noop\"/></invoke>", width: 100, height: 100).problem?.contains("garbled") == true && !Agent.review("<invoke name=\"noop\"/>", width: 100, height: 100).prose, "garbled replies are retried, never spoken")
+        check(Agent.review("<invoke name=\"none\"></invoke> ```json {\"say\":\"\",\"actions\":[{\"key\":\"escape\"}],\"done\":false}```", width: 100, height: 100).actions.count == 1, "JSON after stray markup is kept, not retried")
+        check(Agent.isDestructive(["key": "cmd+w"]) && Agent.isDestructive(["key": "backspace"]) && Agent.isDestructive(["key": "cmd+backspace"]) && !Agent.isDestructive(["key": "cmd+t"]) && !Agent.isDestructive(["click": [1, 2]]), "closing and deleting keys are recognised")
+        check(Agent.isDestructive(["press": 3, "_label": "Discard drafts"]) && !Agent.isDestructive(["press": 3, "_label": "Compose"]), "delete buttons pressed from the list count as deleting")
+        check(Agent.isSelecting(["drag": [1, 2, 3, 4]]) && Agent.isSelecting(["key": "shift+down"]) && Agent.isSelecting(["key": "cmd+a"]) && !Agent.isSelecting(["key": "down"]), "selections are recognised")
         check(Agent.problem(["press": 3], width: 100, height: 100) == nil && Agent.problem(["press": "x"], width: 100, height: 100) != nil, "press takes an element number")
         check(Agent.problem(["screen": 2], width: 100, height: 100) == nil && Agent.problem(["screen": "monitor"], width: 100, height: 100) == nil, "screen takes a number or a name")
     }

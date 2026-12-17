@@ -216,6 +216,20 @@ public final class InputDriver: @unchecked Sendable {
         }.first
     }
 
+    /// The app owning the frontmost normal window inside an area (a screen): the frontmost app if it has one there.
+    public static func appShowing(in area: CGRect) -> pid_t? {
+        let me = getpid()
+        let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let owners: [pid_t] = wins.compactMap { w in
+            guard (w[kCGWindowLayer as String] as? Int) == 0, let p = w[kCGWindowOwnerPID as String] as? pid_t, p != me,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat], let r = CGRect(dictionaryRepresentation: b as CFDictionary),
+                  r.width > 80, r.height > 80, area.contains(CGPoint(x: r.midX, y: r.midY)) else { return nil }
+            return p
+        }
+        if let f = NSWorkspace.shared.frontmostApplication?.processIdentifier, owners.contains(f) { return f }
+        return owners.first
+    }
+
     /// Moves and resizes an app's front window (global top-left coordinates) through Accessibility.
     @discardableResult
     public static func placeWindow(app name: String, frame: CGRect) -> Bool {
@@ -288,7 +302,9 @@ public final class InputDriver: @unchecked Sendable {
         guard let (code, flags) = Self.parseCombo(combo), !dryRun else { return }
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
-            e.flags = flags
+            var f = flags
+            if (123...126).contains(code) { f.insert([.maskNumericPad, .maskSecondaryFn]) }
+            e.flags = f
             postKey(e)
         }
     }
