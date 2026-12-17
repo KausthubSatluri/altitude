@@ -11,6 +11,23 @@ public struct UIElement: Sendable {
 }
 
 public enum UIElements {
+    /// False when something else is on top of the element's center: a tab in a collapsed sidebar, a row under a
+    /// popup. Pressing it would click whatever covers it (a hidden Zen tab's press hit Gmail's "More labels").
+    public static func isReachable(_ e: UIElement) -> Bool {
+        var hit: AXUIElement?
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.3)
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(e.center.x), Float(e.center.y), &hit) == .success,
+              let hit, let f = frame(hit) else { return true }   // can't tell: don't block
+        let inside = e.frame.insetBy(dx: -3, dy: -3)
+        if inside.contains(f) { return true }                                     // a part of it (its text, icon)
+        if f.contains(e.frame.insetBy(dx: 1, dy: 1)) && f.width * f.height <= e.frame.width * e.frame.height * 6 { return true }   // its wrapper
+        let label = [attr(hit, kAXTitleAttribute), attr(hit, kAXDescriptionAttribute), attr(hit, kAXValueAttribute)].compactMap { $0 as? String }
+        if label.contains(where: { !$0.isEmpty && (e.label.hasPrefix($0.prefix(20)) || $0.hasPrefix(e.label.prefix(20))) }) { return true }
+        // Overlaps it heavily (a sibling layer of the same control): fine. Something else entirely: covered.
+        let overlap = f.intersection(e.frame)
+        return !overlap.isNull && overlap.width * overlap.height >= 0.6 * min(f.width * f.height, e.frame.width * e.frame.height)
+    }
+
     static let roles: [String: String] = [
         "AXButton": "button", "AXLink": "link", "AXTextField": "field", "AXTextArea": "text area", "AXSearchField": "search",
         "AXCheckBox": "checkbox", "AXRadioButton": "option", "AXPopUpButton": "popup", "AXMenuButton": "menu", "AXComboBox": "combo",
@@ -30,7 +47,8 @@ public enum UIElements {
         var out: [UIElement] = []
         if let pid {
             let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, 0.3)   // a busy app (a browser building its tree) can't stall the step
+            AXUIElementSetMessagingTimeout(app, 0.3)
+            AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.3)   // children don't inherit the app's timeout   // a busy app (a browser building its tree) can't stall the step
             enableWebAccessibility(app)
             var windows: [AXUIElement] = []
             if let focused = attr(app, kAXFocusedWindowAttribute) { windows.append(focused as! AXUIElement) }
@@ -74,7 +92,11 @@ public enum UIElements {
 
     /// Chromium and Electron apps only build their web accessibility tree when asked; Firefox/Zen when an assistive
     /// app shows up. Cheap to set every time.
+    nonisolated(unsafe) static var enabled = Set<pid_t>()
     static func enableWebAccessibility(_ app: AXUIElement) {
+        // Once per app: setting it again on every step may make the browser rebuild its tree (slow lists).
+        var pid: pid_t = 0; AXUIElementGetPid(app, &pid)
+        if enabled.contains(pid) { return }; enabled.insert(pid)
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     }

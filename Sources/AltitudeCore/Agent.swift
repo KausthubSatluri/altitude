@@ -39,6 +39,11 @@ struct AgentStop: Error { let reason: String }
 
 /// The agent: watches the screen, asks the model for a compact JSON plan, and plays actions as they stream in.
 /// New user messages steer it mid-step; `stop()` cancels instantly.
+final class OnceFlag: @unchecked Sendable {
+    let lock = NSLock(); var done = false
+    func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+}
+
 public final class Agent: @unchecked Sendable {
     public var settings: Settings
     public let input = InputDriver()
@@ -57,6 +62,7 @@ public final class Agent: @unchecked Sendable {
     private var chosenDisplay: CGDirectDisplayID?   // a screen the model switched to; dropped if the user moves the pointer off it
     private var zoomRegion: CGRect?          // the next step looks at this area only (global points)
     private var elements: [UIElement] = []   // this step's numbered UI elements, for {"press":n}
+    private var told: [String] = []          // recent answers spoken to the user, kept across tasks (an EID read out early on)
     private var findings: [String] = []      // facts the model read this task ("found"), shown back every step
     private var switchedScreen = false       // set by a {"screen"} action that really changed screens
     private var escalate = false             // stuck: the next step uses the stronger model (Claude Code: Sonnet)
@@ -270,7 +276,10 @@ public final class Agent: @unchecked Sendable {
         try? frame.jpeg.write(to: shots.appendingPathComponent("\(Self.shotIndex % 40).jpg"))
         emit(.step("shot \(Self.shotIndex % 40).jpg"))
         let shotArea = CGRect(origin: frame.origin, size: frame.screenSize)
-        elements = settings.dryRun ? [] : await elementTask.value.filter { shotArea.contains($0.center) }
+        let tShot = Date()
+        // At most 0.5 s more for the list: a busy page (Gmail after a click) took 1.3-1.7 s, every step.
+        elements = settings.dryRun ? [] : (await Self.within(0.5) { await elementTask.value } ?? []).filter { shotArea.contains($0.center) }
+        let tElements = Date().timeIntervalSince(tShot)
         try Task.checkCancellation()
         if frame.displayID != displayID, zoom == nil { displayID = frame.displayID; emit(.display(CGRect(origin: frame.origin, size: frame.screenSize))) }
         let unchanged = frame.hash == lastSentHash && newMessages.isEmpty && !verifying
@@ -287,6 +296,7 @@ public final class Agent: @unchecked Sendable {
         // Working memory: what was read on earlier screens. Without it, a list read in Maps was gone by the time
         // the email was written, and the model typed placeholder text.
         if !findings.isEmpty { text += "\nFacts you found earlier in this task (use these, don't look them up again): " + findings.joined(separator: " | ") }
+        if told.count > 1 { text += "\nWhat you told the user recently (facts in these still hold; don't ask for what you already know): " + told.dropLast().joined(separator: " | ") }
         if !feedback.isEmpty { text += "\n" + feedback.joined(separator: "\n") }
         feedback = []
         if verifying && newMessages.isEmpty {
@@ -324,6 +334,7 @@ public final class Agent: @unchecked Sendable {
         var parser = StreamingActionParser()
         var shownTitle = false
         let reply: String
+        emit(.step(String(format: "timing: elements %.2fs (%d), prepared %.2fs after shot", tElements, elements.count, Date().timeIntervalSince(tShot))))
         if let scriptedModel { reply = try await scriptedModel(messages) } else {
             var client = ChatClient(provider)
             client.maxTokens = (settings.modelSpeed == .fastest ? 600 : 1024) * (badReplies > 0 ? 2 : 1)
@@ -383,6 +394,9 @@ public final class Agent: @unchecked Sendable {
                 break
             }
             if Self.isSelecting(a) { selected = true }
+            if a["type"] != nil, i > 0, let prev = Optional(review.actions[i - 1]), prev["press"] != nil || prev["click"] != nil {
+                try await Task.sleep(nanoseconds: 250_000_000)   // a field clicked a moment ago isn't focused yet: text went nowhere
+            }
             if let err = try await perform(a, frame: frame) { failed.append("action \(i + 1) \(Self.compactJSON(a, fallback: "")): \(err)") }
             // After a screen switch or zoom the remaining coordinates belong to the old view: look first.
             if (a["screen"] != nil && switchedScreen) || a["zoom"] != nil, i < review.actions.count - 1 {
@@ -456,6 +470,7 @@ public final class Agent: @unchecked Sendable {
     private func say(_ text: String) {
         guard text != lastSay else { return }
         lastSay = text
+        told = Array((told.filter { $0 != text } + [String(text.prefix(220))]).suffix(10))
         emit(.say(text))
         speaker?.say(text)
     }
@@ -581,6 +596,14 @@ public final class Agent: @unchecked Sendable {
     }
 
     nonisolated(unsafe) static var shotIndex = 0
+    /// The value if it arrives within `seconds`, else nil (the work itself carries on and is dropped).
+    static func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async -> T) async -> T? {
+        let once = OnceFlag()
+        return await withCheckedContinuation { (c: CheckedContinuation<T?, Never>) in
+            Task { let v = await work(); if once.claim() { c.resume(returning: v) } }
+            Task { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); if once.claim() { c.resume(returning: nil) } }
+        }
+    }
     static let screenChanging: Set<String> = ["press", "screen", "zoom", "click", "double", "right", "drag", "path", "type", "key", "hold", "open", "scroll", "window", "handoff"]
 
     static func compactJSON(_ o: [String: Any], fallback: String) -> String {
@@ -674,6 +697,7 @@ public final class Agent: @unchecked Sendable {
         else if let v = a["press"] {
             guard let n = nums([v]).first.map(Int.init), n >= 1, n <= elements.count else { return "no UI element \(v) in this step's list" }
             let e = elements[n - 1]
+            if !UIElements.isReachable(e) { return "element \(n) (\(e.label.prefix(30))) is hidden right now (covered, or in a collapsed sidebar or menu): nothing was clicked. Reveal it first, or use a keyboard shortcut" }
             describe("press \(n) \(e.role) \(e.label.prefix(30))")
             await input.click(e.center)
         }
