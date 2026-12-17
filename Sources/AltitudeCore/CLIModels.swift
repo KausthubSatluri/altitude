@@ -41,11 +41,12 @@ public enum CLIModel {
         return (system, prompt, convo.last(where: { $0.jpeg != nil })?.jpeg)
     }
 
-    static func claudeArgs(system: String, model: String) -> [String] {
+    public static func claudeArgs(system: String, model: String) -> [String] {
         // No tools, no MCP servers, no user/project settings or hooks, nothing saved: a bare model call.
         var a = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                  "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", "", "--system-prompt", system]
         if !model.isEmpty { a += ["--model", model] }
+        a += ["--effort", "low"]   // less thinking before each reply: ~0.5 s faster per step
         return a
     }
 
@@ -100,6 +101,9 @@ public enum CLIModel {
                     if usage.firstTokenSeconds == nil { usage.firstTokenSeconds = Date().timeIntervalSince(started) }
                     onDelta(delta)
                 }
+                // The reply is complete at message_stop; Claude Code then spends ~2.5 s on a turn summary
+                // before its `result` line. Nothing after the reply is needed, so stop there.
+                if config.kind == .claudeCode, !text.isEmpty, Self.isMessageStop(o) { job.process.terminate(); break }
             }
             job.process.waitUntilExit()
             if let failure { throw ProviderError(message: "\(config.name): \(failure.prefix(400))") }
@@ -119,6 +123,9 @@ public enum CLIModel {
         case "stream_event":
             guard let e = o["event"] as? [String: Any] else { return "" }
             let d = ChatClient.parseDelta(e, kind: .anthropic, usage: &usage)
+            if let u = (e["message"] as? [String: Any])?["usage"] as? [String: Any] {   // message_start: count cached input too
+                usage.input = (u["input_tokens"] as? Int ?? 0) + (u["cache_creation_input_tokens"] as? Int ?? 0) + (u["cache_read_input_tokens"] as? Int ?? 0)
+            }
             text += d
             return d
         case "result":
@@ -132,6 +139,10 @@ public enum CLIModel {
             return ""
         default: return ""
         }
+    }
+
+    public static func isMessageStop(_ o: [String: Any]) -> Bool {
+        o["type"] as? String == "stream_event" && (o["event"] as? [String: Any])?["type"] as? String == "message_stop"
     }
 
     /// Codex `exec --json` events (current and older shapes). Codex sends whole messages, not token deltas.

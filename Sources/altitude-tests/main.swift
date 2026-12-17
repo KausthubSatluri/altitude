@@ -225,6 +225,11 @@ do {
     let delta = CLIModel.claudeEvent(["type": "stream_event", "event": ["type": "content_block_delta", "delta": ["type": "text_delta", "text": "{\"st"]]], &u, &text, &failure)
     _ = CLIModel.claudeEvent(["type": "result", "is_error": false, "result": "{\"st", "usage": ["input_tokens": 2, "cache_read_input_tokens": 1000, "output_tokens": 40]], &u, &text, &failure)
     check(delta == "{\"st" && text == "{\"st" && u.input == 1002 && u.cached == 1000 && u.output == 40 && failure == nil, "claude stream-json deltas + usage")
+    var u3 = Usage(), t3 = "", f3: String?
+    _ = CLIModel.claudeEvent(["type": "stream_event", "event": ["type": "message_start", "message": ["usage": ["input_tokens": 2, "cache_creation_input_tokens": 500, "cache_read_input_tokens": 1000]]]], &u3, &t3, &f3)
+    check(u3.input == 1502, "claude message_start counts cached input")
+    check(CLIModel.isMessageStop(["type": "stream_event", "event": ["type": "message_stop"]]) && !CLIModel.isMessageStop(["type": "result"]), "claude reply ends at message_stop")
+    check(CLIModel.claudeArgs(system: "S", model: "haiku").suffix(2) == ["--effort", "low"], "claude runs at low effort")
     _ = CLIModel.claudeEvent(["type": "result", "is_error": true, "result": "Not logged in"], &u, &text, &failure)
     check(failure == "Not logged in", "claude error surfaces")
     var u2 = Usage(), t2 = "", f2: String?
