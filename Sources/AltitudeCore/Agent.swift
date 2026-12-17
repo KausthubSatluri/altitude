@@ -65,6 +65,7 @@ public final class Agent: @unchecked Sendable {
     private var told: [String] = []          // recent answers spoken to the user, kept across tasks (an EID read out early on)
     private var findings: [String] = []      // facts the model read this task ("found"), shown back every step
     private var switchedScreen = false       // set by a {"screen"} action that really changed screens
+    private var light = true                 // routing: this task is simple enough for the light model
     private var escalate = false             // stuck: the next step uses the stronger model (Claude Code: Sonnet)
     private var recentNotes: [String] = []
     private var recent: [String] = []        // this task's last action signatures, to catch a step repeated without effect
@@ -157,7 +158,7 @@ public final class Agent: @unchecked Sendable {
         defer { emit(.working(false)) }
         var pending = takeInbox()
         var steps = 0, failures = 0
-        goal = []; actedSteps = 0; verifying = false; verified = false; newTask = true; progress = []; findings = []; recent = []; recentNotes = []; escalate = false; input.clickPid = nil
+        goal = []; actedSteps = 0; verifying = false; verified = false; newTask = true; progress = []; findings = []; recent = []; recentNotes = []; escalate = false; input.clickPid = nil; light = true
         plan = ""; feedback = []; badReplies = 0; idleSteps = 0; lastSay = ""
         // Simple commands skip the screenshot and the model.
         if pending.count == 1, !settings.dryRun, let qs = QuickCommand.parseAll(pending[0]) {
@@ -285,6 +286,7 @@ public final class Agent: @unchecked Sendable {
 
     /// One observe-think-act step. Returns true when the task is done (or waits on the user's answer).
     func step(newMessages: [String]) async throws -> Bool {
+        if newMessages.contains(where: { !Router.isLight($0) }) { light = false }
         if await input.yieldToUser(cancelled: { Task.isCancelled }) { status("Resuming", speak: false) }
         if let c = chosenDisplay, Screen.displayID() != c { chosenDisplay = nil }
         let zoom = zoomRegion; zoomRegion = nil
@@ -346,6 +348,12 @@ public final class Agent: @unchecked Sendable {
             }.joined(separator: "; ") + ". Switch with {\"screen\":number}."
         }
         var provider = settings.active
+        // Routing: a short direct action runs on the light model; once stuck, the task moves to the chosen model for good.
+        let routing = provider.kind == .claudeCode && !settings.lightModel.isEmpty && provider.model.lowercased() != settings.lightModel.lowercased()
+        if routing && light && escalate { light = false; escalate = false; emit(.step("routing: moved to \(provider.model) (stuck)")) }
+        if routing && light { provider.model = settings.lightModel }
+        CLIModel.Pool.shared.alsoWarm = routing ? [settings.lightModel] : []
+        emit(.step("model: \(provider.model)"))
         // Stuck (looping, failed actions, an unusable reply): one step with the stronger model, then back.
         let escalated = escalate && provider.kind == .claudeCode && ["", "haiku"].contains(provider.model.lowercased())
         if escalated { provider.model = "sonnet"; emit(.step("escalated to sonnet for this step")) }

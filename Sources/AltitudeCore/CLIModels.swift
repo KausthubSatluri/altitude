@@ -191,32 +191,51 @@ public enum CLIModel {
     /// replaced after each use and ended after 60 idle seconds, so nothing lingers when Altitude is idle.
     public final class Pool: @unchecked Sendable {
         public static let shared = Pool()
-        private var spare: Spare?
+        private var spares: [String: Spare] = [:]   // one per model in use (routing switches between two)
         private var idle: DispatchWorkItem?
         private let lock = NSLock()
+        /// Other models to keep a spare ready for, so switching to them costs no startup.
+        public var alsoWarm: [String] = []
+
+        static func withModel(_ args: [String], _ model: String) -> [String] {
+            var a = args
+            if let i = a.firstIndex(of: "--model"), i + 1 < a.count { a[i + 1] = model } else if !model.isEmpty { a += ["--model", model] }
+            return a
+        }
 
         func take(_ bin: String, _ args: [String]) throws -> Spare {
             let key = ([bin] + args).joined(separator: "\u{1}")
-            let ready: Spare? = lock.withLock { defer { spare = nil }; return spare }
+            let ready: Spare? = lock.withLock { spares.removeValue(forKey: key) }
             let job: Spare
-            if let ready, ready.key == key, ready.process.isRunning { job = ready }
+            if let ready, ready.process.isRunning { job = ready }
             else { ready?.process.terminate(); job = try Spare.launch(bin, args) }
-            DispatchQueue.global().async { self.refill(bin, args) }
+            let others = alsoWarm.map { Self.withModel(args, $0) }.filter { $0 != args }
+            DispatchQueue.global().async {
+                self.refill(bin, args)
+                for o in others where self.lock.withLock({ self.spares[([bin] + o).joined(separator: "\u{1}")] == nil }) { self.refill(bin, o) }
+            }
             return job
         }
 
         private func refill(_ bin: String, _ args: [String]) {
             guard let s = try? Spare.launch(bin, args) else { return }
-            let old: Spare? = lock.withLock { defer { spare = s }; return spare }
+            let old: Spare? = lock.withLock { defer { spares[s.key] = s }; return spares[s.key] }
             old?.process.terminate()
+            // A different system prompt (memory changed) makes older spares useless: keep at most 3.
+            let extra: [Spare] = lock.withLock {
+                guard spares.count > 3 else { return [] }
+                let drop = spares.keys.filter { $0 != s.key }.prefix(spares.count - 3)
+                return drop.compactMap { spares.removeValue(forKey: $0) }
+            }
+            extra.forEach { $0.process.terminate() }
             let w = DispatchWorkItem { [weak self] in self?.drain() }
             lock.withLock { idle?.cancel(); idle = w }
             DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: w)
         }
 
         public func drain() {
-            let s: Spare? = lock.withLock { defer { spare = nil }; return spare }
-            s?.process.terminate()
+            let all: [Spare] = lock.withLock { defer { spares = [:] }; return Array(spares.values) }
+            all.forEach { $0.process.terminate() }
         }
     }
 }

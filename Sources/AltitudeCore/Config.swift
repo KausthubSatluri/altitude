@@ -107,6 +107,9 @@ public struct Settings: Codable, Sendable {
     public var historyTurns: Int = 10
     public var contextBudgetTokens: Int = 12000
     public var dryRun: Bool = false
+    /// Routing: short, single-step commands run on this lighter model; everything else on the chosen model.
+    /// "" turns routing off. Only for the Claude Code provider.
+    public var lightModel: String = "haiku"
 
     public init() {}
 
@@ -146,6 +149,7 @@ extension Settings {
         // `speakReplies` replaces `ttsEnabled` (off by default before 1.1), so spoken replies start on for everyone.
         speakReplies = v("speakReplies", speakReplies); ttsVoice = v("ttsVoice", ttsVoice); ttsSpeed = v("ttsSpeed", ttsSpeed)
         drawings = v("drawings", drawings)
+        lightModel = v("lightModel", lightModel)
         maxSteps = v("maxSteps", maxSteps); if maxSteps == 40 { maxSteps = 200 }
         screenshotWidth = v("screenshotWidth", screenshotWidth)
         historyTurns = v("historyTurns", historyTurns); contextBudgetTokens = v("contextBudgetTokens", contextBudgetTokens)
