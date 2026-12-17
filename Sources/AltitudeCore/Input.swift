@@ -76,6 +76,9 @@ public final class InputDriver: @unchecked Sendable {
 
     public func click(_ p: CGPoint, right: Bool = false, count: Int = 1) async {
         await move(to: p)
+        // A click on a window that isn't in front only brings it forward in Firefox-based browsers (Zen)
+        // and many other apps, so the click itself is lost. Bring it forward first, then click.
+        if !dryRun, await Self.raiseWindow(at: p) { try? await Task.sleep(nanoseconds: 200_000_000) }
         onCursor?(p, right ? .rightClick : (count > 1 ? .doubleClick : .click))
         let (down, up, btn): (CGEventType, CGEventType, CGMouseButton) = right ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
         for n in 1...max(1, count) {
@@ -292,6 +295,39 @@ public final class InputDriver: @unchecked Sendable {
     public static func browserInFront(for url: URL) -> Bool {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let app = appInFront()?.bundleURL else { return false }
         return NSWorkspace.shared.urlsForApplications(toOpen: url).contains(app)
+    }
+
+    /// Brings forward the window under `p` (and its app) when it isn't already the front window. True if it did.
+    @MainActor static func raiseWindow(at p: CGPoint) -> Bool {
+        let me = getpid()
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let normal = list.filter { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) != me }
+        func bounds(_ w: [String: Any]) -> CGRect {
+            guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return .null }
+            return r
+        }
+        guard let hit = normal.first(where: { bounds($0).contains(p) }), let pid = hit[kCGWindowOwnerPID as String] as? pid_t else { return false }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let isTop = (normal.first.map { ($0[kCGWindowNumber as String] as? Int) == (hit[kCGWindowNumber as String] as? Int) }) ?? false
+        if isTop && front == pid { return false }
+        let frame = bounds(hit)
+        let app = AXUIElementCreateApplication(pid)
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success, let wins = value as? [AXUIElement] {
+            for w in wins {
+                var pos: CFTypeRef?, size: CFTypeRef?
+                var o = CGPoint.zero, s = CGSize.zero
+                guard AXUIElementCopyAttributeValue(w, kAXPositionAttribute as CFString, &pos) == .success,
+                      AXUIElementCopyAttributeValue(w, kAXSizeAttribute as CFString, &size) == .success else { continue }
+                AXValueGetValue(pos as! AXValue, .cgPoint, &o); AXValueGetValue(size as! AXValue, .cgSize, &s)
+                if abs(o.x - frame.minX) < 2, abs(o.y - frame.minY) < 2, abs(s.width - frame.width) < 2, abs(s.height - frame.height) < 2 {
+                    AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+                    break
+                }
+            }
+        }
+        if front != pid { NSRunningApplication(processIdentifier: pid)?.activate() }
+        return true
     }
 
     /// Opens an app by name ("Safari", "Notes") or a URL.

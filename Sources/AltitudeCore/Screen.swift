@@ -35,21 +35,42 @@ public enum Screen {
         var ids = [CGDirectDisplayID](repeating: 0, count: 4), n: UInt32 = 0
         CGGetDisplaysWithPoint(CGEvent(source: nil)?.location ?? .zero, 4, &ids, &n)
         let wanted = n > 0 ? ids[0] : CGMainDisplayID()
-        guard let display = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() })
+        guard var display = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() })
                 ?? content.displays.first else {
             throw ProviderError(message: "no display to capture")
         }
         let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-        let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
-        let cfg = SCStreamConfiguration()
-        let scale = min(1.0, Double(maxWidth) / Double(display.width))
-        cfg.width = Int(Double(display.width) * scale)
-        cfg.height = Int(Double(display.height) * scale)
-        cfg.showsCursor = true
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        func shoot(_ display: SCDisplay) async throws -> CGImage {
+            let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
+            let cfg = SCStreamConfiguration()
+            let scale = min(1.0, Double(maxWidth) / Double(display.width))
+            cfg.width = Int(Double(display.width) * scale)
+            cfg.height = Int(Double(display.height) * scale)
+            cfg.showsCursor = true
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        }
+        var image = try await shoot(display)
+        // A monitor that's off or asleep captures as solid black: with the pointer parked there the model was
+        // blind ("Zen won't show a window"). Use the main display instead.
+        if isBlank(image), display.displayID != CGMainDisplayID(), let main = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) {
+            display = main
+            image = try await shoot(main)
+        }
         return Frame(jpeg: encodeJPEG(image, quality: quality), pixelSize: CGSize(width: image.width, height: image.height),
                      screenSize: CGSize(width: display.width, height: display.height), hash: contentHash(image), capturedAt: Date(),
                      origin: CGDisplayBounds(display.displayID).origin, displayID: display.displayID)
+    }
+
+    /// True when every sampled pixel is near black.
+    public static func isBlank(_ image: CGImage) -> Bool {
+        guard let data = image.dataProvider?.data as Data?, !data.isEmpty else { return false }
+        let step = max(4, data.count / 4000) & ~3
+        var i = 0
+        while i + 2 < data.count {
+            if data[i] > 12 || data[i + 1] > 12 || data[i + 2] > 12 { return false }
+            i += step
+        }
+        return true
     }
 
     public static func encodeJPEG(_ image: CGImage, quality: Double) -> Data {
