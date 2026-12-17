@@ -156,6 +156,17 @@ public final class Agent: @unchecked Sendable {
         var steps = 0, failures = 0
         goal = []; actedSteps = 0; verifying = false; verified = false; newTask = true; progress = []; findings = []; recent = []; recentNotes = []; escalate = false; input.clickPid = nil
         plan = ""; feedback = []; badReplies = 0; idleSteps = 0; lastSay = ""
+        // Simple commands skip the screenshot and the model.
+        if pending.count == 1, !settings.dryRun, let q = QuickCommand.parse(pending[0]) {
+            let t0 = Date()
+            if let done = await quick(q) {
+                emit(.step(String(format: "quick: %@ in %.2fs", done, Date().timeIntervalSince(t0))))
+                context.append(user: pending[0], reply: "{\"quick\":true}", note: done)
+                say(done)
+                if lock.withLock({ inbox.isEmpty }) { return }
+                pending = []
+            }
+        }
         while !Task.isCancelled {
             if pending.isEmpty { pending = takeInbox() }
             if steps >= settings.maxSteps {
@@ -744,6 +755,49 @@ public final class Agent: @unchecked Sendable {
         else if let r = a["remember"] as? String { settings.memory.append(r); emit(.remember(r)) }
         else { return "unknown action" }
         return nil
+    }
+
+    /// Runs a simple command. Returns what was done, or nil when it isn't simple after all (the model takes it).
+    func quick(_ q: QuickCommand) async -> String? {
+        input.clickPid = nil
+        switch q {
+        case .missionControl:
+            emit(.action("open Mission Control"))
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Mission Control.app"), configuration: .init(), completionHandler: nil)
+            return "Opened Mission Control."
+        case .openApp(let name):
+            guard let url = QuickCommand.findApp(name) else { return nil }
+            let shown = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            emit(.action("open \(shown)"))
+            let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: cfg, completionHandler: nil)
+            return "Opened \(shown)."
+        case .openURL(let o):
+            guard let url = URL(string: o) else { return nil }
+            emit(.action("open \(o)"))
+            if InputDriver.browserInFront(for: url) {
+                input.keyTarget = await input.agentKeyTarget()
+                await input.key("cmd+t")
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                await input.type(o)
+                await input.key("return")
+            } else if !InputDriver.open(o) { return nil }
+            return "Opened \(url.host ?? o)."
+        case .quit(let name, let exact):
+            guard let app = QuickCommand.runningApp(name, exact: exact) else { return nil }
+            let shown = app.localizedName ?? name
+            emit(.action("quit \(shown)"))
+            guard app.terminate() else { return "\(shown) didn't quit." }
+            for _ in 0..<12 where !app.isTerminated { try? await Task.sleep(nanoseconds: 100_000_000) }
+            return app.isTerminated ? "Quit \(shown)." : "\(shown) is asking something before it quits."
+        case .key(let combo, let done, let browserOnly):
+            if browserOnly, !InputDriver.browserInFront(for: URL(string: "https://example.com")!) { return nil }
+            guard InputDriver.appInFront() != nil else { return nil }
+            emit(.action(combo))
+            input.keyTarget = await input.agentKeyTarget()
+            await input.key(combo)
+            return done
+        }
     }
 
     /// Shows a Continue/Cancel card and waits. Cancel ends the step; afterwards the screen is looked at afresh.
