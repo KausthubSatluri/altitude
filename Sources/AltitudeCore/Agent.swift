@@ -31,6 +31,7 @@ public enum AgentEvent: Sendable {
     case error(String)
     case usage(Usage, total: Int)
     case remember(String)   // a preference the model asked to keep; the app saves it
+    case step(String)       // what the model saw and did this step (for the log)
 }
 
 /// Ends the task with a reason the user is shown and told.
@@ -53,6 +54,8 @@ public final class Agent: @unchecked Sendable {
     private var lastSentHash: UInt64?
     private var annotationID = 0
     private var goal: [String] = []          // the user's words for the current task, repeated each step so long tasks keep their aim
+    private var chosenDisplay: CGDirectDisplayID?   // a screen the model switched to; dropped if the user moves the pointer off it
+    private var zoomRegion: CGRect?          // the next step looks at this area only (global points)
     private var progress: [String] = []      // this task's step notes: shown every step so finished parts aren't redone
     private var newTask = false              // the first step of a new request: earlier requests are finished
     private var actedSteps = 0               // steps that changed the screen, this task
@@ -170,6 +173,9 @@ public final class Agent: @unchecked Sendable {
                 pending += takeInbox()
                 if pending.isEmpty && Task.isCancelled { return }
             } catch {
+                // A step cancelled because the user spoke shows up here as the CLI's "no answer": it's steering,
+                // not a failure (it used to wait 1.5 s, retry the old request and take the new words a step late).
+                if task.isCancelled { pending += takeInbox(); if pending.isEmpty && Task.isCancelled { return }; continue }
                 task.cancel()
                 if (error as? URLError)?.code == .cancelled || Task.isCancelled { let new = takeInbox(); if new.isEmpty { return }; pending += new; continue }
                 // One retry (same messages, fresh screenshot); a second failure in a row ends the task with the reason.
@@ -201,6 +207,8 @@ public final class Agent: @unchecked Sendable {
         {"type":"text"} {"key":"cmd+s"} {"hold":["w",1.5]} (hold keys for games, max 5 s) {"open":"App name or https URL"} {"wait":0.5}
         {"path":[x1,y1,x2,y2,x3,y3,...]} (one mouse-down drag through all points: freehand drawing, curves)
         {"window":["App name",x,y,w,h]} (move/resize that app's front window, in screenshot pixels: halves, quarters, exact splits)
+        {"zoom":[x,y,w,h]} (next screenshot shows just that area, sharper: use it when text or icons are too small to read, like menu bar icons, before clicking them)
+        {"screen":2} (with several screens: work on that screen from the next step; the list of screens and their windows is given each turn. "the empty screen", "the monitor", "the screen with X" mean the matching one)
         """
         switch settings.drawings {
         case .helpful:
@@ -235,9 +243,11 @@ public final class Agent: @unchecked Sendable {
     /// One observe-think-act step. Returns true when the task is done (or waits on the user's answer).
     func step(newMessages: [String]) async throws -> Bool {
         if await input.yieldToUser(cancelled: { Task.isCancelled }) { status("Resuming", speak: false) }
-        let frame = try await Screen.capture(maxWidth: settings.screenshotWidth)
+        if let c = chosenDisplay, Screen.displayID() != c { chosenDisplay = nil }
+        let zoom = zoomRegion; zoomRegion = nil
+        let frame = try await Screen.capture(maxWidth: zoom == nil ? settings.screenshotWidth : 1600, display: chosenDisplay, region: zoom)
         try Task.checkCancellation()
-        if frame.displayID != displayID { displayID = frame.displayID; emit(.display(CGRect(origin: frame.origin, size: frame.screenSize))) }
+        if frame.displayID != displayID, zoom == nil { displayID = frame.displayID; emit(.display(CGRect(origin: frame.origin, size: frame.screenSize))) }
         let unchanged = frame.hash == lastSentHash && newMessages.isEmpty && !verifying
         goal = Array((goal + newMessages.map { String($0.prefix(240)) }.filter { !goal.contains($0) }).suffix(4))
         var text = newMessages.isEmpty ? "Continue. The task: " + goal.joined(separator: " / ") : "User: " + newMessages.joined(separator: " / ")
@@ -256,6 +266,14 @@ public final class Agent: @unchecked Sendable {
         let w = Double(frame.pixelSize.width), h = Double(frame.pixelSize.height)
         text += "\n(\(Screen.focusSummary()); screenshot \(Int(w))x\(Int(h))"
         text += unchanged ? "; screen unchanged since your last step)" : ")"
+        if zoom != nil { text += "\nThis screenshot is the ZOOMED area you asked for, sharper; use coordinates in this image as usual. The next step shows the whole screen again." }
+        let screens = Screen.displays()
+        if screens.count > 1 {
+            let current = screens.first { $0.id == frame.displayID }?.number
+            text += "\nScreens: " + screens.map { d in
+                "\(d.number) \(d.name)\(d.number == current ? " (this screenshot)" : ""): " + (d.windows.isEmpty ? "no windows (empty)" : d.windows.joined(separator: ", "))
+            }.joined(separator: "; ") + ". Switch with {\"screen\":number}."
+        }
         let provider = settings.active
         let jpeg = (unchanged || !provider.vision) ? nil : frame.jpeg
         context.compact(systemTokens: ContextWindow.estimateTokens(systemPrompt))
@@ -301,6 +319,7 @@ public final class Agent: @unchecked Sendable {
         if let p = obj["plan"] as? String, !p.isEmpty { plan = String(p.prefix(300)) }
         else if let p = obj["plan"] as? [Any], !p.isEmpty { plan = String(p.map { "\($0)" }.joined(separator: "; ").prefix(300)) }
         let sayText = (obj["say"] as? String) ?? ""
+        emit(.step("seen: \((obj["seen"] as? String) ?? "") | note: \((obj["note"] as? String) ?? "") | actions: \(review.actions.count) | done: \((obj["done"] as? Bool) ?? false)"))
         if !sayText.isEmpty { say(sayText) }
 
         var failed: [String] = []
@@ -371,7 +390,7 @@ public final class Agent: @unchecked Sendable {
         return r
     }
 
-    static let actionNames = ["open", "click", "double", "right", "move", "drag", "scroll", "path", "window", "type", "key", "hold", "wait",
+    static let actionNames = ["screen", "zoom", "open", "click", "double", "right", "move", "drag", "scroll", "path", "window", "type", "key", "hold", "wait",
                               "label", "arrow", "circle", "checklist", "check", "clear", "style", "confirm", "handoff", "remember"]
     static let aliases = ["press": "key", "keys": "key", "hotkey": "key", "shortcut": "key", "text": "type", "write": "type",
                           "double_click": "double", "doubleclick": "double", "right_click": "right", "rightclick": "right",
@@ -388,7 +407,7 @@ public final class Agent: @unchecked Sendable {
     }
 
     /// Why an action can't be played, or nil. Checked for every action before any runs.
-    static func problem(_ a: [String: Any], width w: Double, height h: Double) -> String? {
+    public static func problem(_ a: [String: Any], width w: Double, height h: Double) -> String? {
         guard let name = actionNames.first(where: { a[$0] != nil }), let v = a[name] else {
             return "unknown action \(a.keys.sorted().joined(separator: ",")); use one of the listed actions"
         }
@@ -403,6 +422,8 @@ public final class Agent: @unchecked Sendable {
         switch name {
         case "click", "double", "right", "move": return points(2)
         case "drag", "arrow": return points(4)
+        case "zoom": return n.count >= 4 ? points(2) : "zoom needs [x,y,w,h]"
+        case "screen": return v is String || !nums([v]).isEmpty ? nil : "screen needs a number"
         case "scroll": return n.count >= 3 ? points(2) : "scroll needs [x,y,dy]"
         case "circle": return n.count >= 3 ? points(2) : "circle needs [x,y,r]"
         case "path": return n.count >= 4 && n.count % 2 == 0 ? points(n.count) : "path needs pairs of x,y numbers"
@@ -419,7 +440,7 @@ public final class Agent: @unchecked Sendable {
         }
     }
 
-    static let screenChanging: Set<String> = ["click", "double", "right", "drag", "path", "type", "key", "hold", "open", "scroll", "window", "handoff"]
+    static let screenChanging: Set<String> = ["screen", "zoom", "click", "double", "right", "drag", "path", "type", "key", "hold", "open", "scroll", "window", "handoff"]
 
     static func compactJSON(_ o: [String: Any], fallback: String) -> String {
         guard !o.isEmpty, let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return fallback }
@@ -495,7 +516,24 @@ public final class Agent: @unchecked Sendable {
             guard InputDriver.open(o) else { return "no app or link named \"\(o)\" could be opened" }
             try await Task.sleep(nanoseconds: 600_000_000)
         }
-        else if a["wait"] != nil, let w = nums([a["wait"]!]).first { try await Task.sleep(nanoseconds: UInt64(min(max(w, 0), 5) * 1e9)) }
+        else if let v = a["screen"] {
+            let list = Screen.displays()
+            let want = (v as? String)?.lowercased() ?? ""
+            let n = nums([v]).first.map(Int.init)
+            guard let d = list.first(where: { $0.number == n }) ?? list.first(where: { !want.isEmpty && ($0.name.lowercased().contains(want) || (want.contains("laptop") && $0.name.hasPrefix("laptop")) || (want.contains("monitor") && $0.name.hasPrefix("monitor"))) })
+            else { return "no screen \(v); screens are " + list.map { "\($0.number) \($0.name)" }.joined(separator: ", ") }
+            describe("switch to \(d.name)")
+            await input.move(to: CGPoint(x: d.bounds.midX, y: d.bounds.midY))   // the pointer goes along, so you see where it's working
+            chosenDisplay = d.id
+        }
+        else if let v = a["zoom"] {
+            let n = nums(v); guard n.count >= 4 else { return "bad arguments" }
+            let a = pt(n[0], n[1]), b = pt(n[0] + n[2], n[1] + n[3])
+            describe("zoom")
+            zoomRegion = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: max(20, abs(b.x - a.x)), height: max(20, abs(b.y - a.y)))
+        }
+        else if a["wait"] != nil, let w = nums([a["wait"]!]).first { describe("wait \(w)")
+            try await Task.sleep(nanoseconds: UInt64(min(max(w, 0), 5) * 1e9)) }
         else if settings.drawings == .off, !Set(a.keys).isDisjoint(with: ["label", "arrow", "circle", "checklist"]) { return nil }   // drawings are turned off
         else if let v = a["label"] as? [Any], v.count >= 3 {
             let n = nums(Array(v.prefix(2))); guard n.count == 2 else { return "bad arguments" }
@@ -526,6 +564,8 @@ public final class Agent: @unchecked Sendable {
         let ok = await withCheckedContinuation { c in lock.withLock { confirmation = c } }
         if !ok { throw CancellationError() }
         lock.withLock { lastSentHash = nil }
+        // Without this the next step can't tell the user said yes, and asks again.
+        feedback.append("The user approved: \"\(q.prefix(160))\". Go ahead now; don't ask again.")
     }
 
     private func annotate(_ kind: Annotation.Kind, _ pts: [CGPoint], text: String = "", items: [String] = [], radius: CGFloat = 0) {

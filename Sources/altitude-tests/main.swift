@@ -323,6 +323,20 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
     check(r.prompts[1].contains("Your plan: open app; type; save"), "the plan is shown back every step")
     check(r.prompts[0].hasPrefix("NEW REQUEST") && !r.prompts[1].contains("NEW REQUEST"), "a new request is marked once, so old tasks aren't redone")
 
+    // Zoom: a region capture maps its own coordinates back to the right screen points; screens are listed.
+    do {
+        let main = CGDisplayBounds(CGMainDisplayID())
+        let area = CGRect(x: main.minX + 100, y: main.minY + 50, width: 300, height: 150)
+        if let z = try? await Screen.capture(maxWidth: 1600, display: CGMainDisplayID(), region: area) {
+            let p = z.toScreen(Double(z.pixelSize.width) / 2, Double(z.pixelSize.height) / 2)
+            check(abs(p.x - area.midX) < 1 && abs(p.y - area.midY) < 1 && z.pixelSize.width >= 300, "zoomed capture maps its center to the area's center (\(p))")
+        } else { check(false, "zoomed capture works") }
+        let ds = Screen.displays()
+        check(!ds.isEmpty && ds[0].number == 1 && ds.allSatisfy { !$0.name.isEmpty }, "screens are listed (\(ds.map(\.name)))")
+        check(Agent.problem(["zoom": [1, 2]], width: 100, height: 100) != nil && Agent.problem(["zoom": [1, 2, 30, 30]], width: 100, height: 100) == nil, "zoom needs x,y,w,h")
+        check(Agent.problem(["screen": 2], width: 100, height: 100) == nil && Agent.problem(["screen": "monitor"], width: 100, height: 100) == nil, "screen takes a number or a name")
+    }
+
     // A request split by a pause: the second half arrives while the model is answering the first.
     do {
         var s = Settings(); s.dryRun = true; s.useMemory = false

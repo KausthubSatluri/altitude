@@ -121,7 +121,7 @@ final class AppModel: ObservableObject {
                 if let size { replySize = min(96, max(11, size)) }
             }
         case .confirm(let q): withAnimation(Motion.quick) { confirmQuestion = q }
-        case .done: break
+        case .done, .step: break
         case .error(let s): show(reply: s); withAnimation(Motion.quick) { status = "Stopped" }
         case .usage(let u, let total): sessionTokens = total; lastFirstToken = u.firstTokenSeconds
         case .remember(let r): if !settings.memory.contains(r) { settings.memory.append(r) }
