@@ -246,6 +246,12 @@ public final class InputDriver: @unchecked Sendable {
         }
         guard let w = win else { return false }
         let window = w as! AXUIElement   // CFTypeRef from AX is always an AXUIElement here
+        // A full-screen window lives in its own Space and can't be moved: bring it out of full screen first.
+        var fs: CFTypeRef?
+        if AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &fs) == .success, (fs as? Bool) == true {
+            AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse)
+            Thread.sleep(forTimeInterval: 1.2)
+        }
         var origin = frame.origin, size = frame.size
         // Size, move, size again: some apps clamp the size against the old position.
         let sz = AXValueCreate(.cgSize, &size)!, pos = AXValueCreate(.cgPoint, &origin)!
@@ -253,7 +259,10 @@ public final class InputDriver: @unchecked Sendable {
         let moved = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, pos) == .success
         AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sz)
         app.activate()
-        return moved
+        // Check it really moved (a window can refuse): report failure instead of claiming success.
+        var p: CFTypeRef?; var now = CGPoint(x: -99999, y: -99999)
+        if AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &p) == .success, let p { AXValueGetValue(p as! AXValue, .cgPoint, &now) }
+        return moved && abs(now.x - origin.x) < 60 && abs(now.y - origin.y) < 60
     }
 
     public func scroll(at p: CGPoint, dy: Int) async {

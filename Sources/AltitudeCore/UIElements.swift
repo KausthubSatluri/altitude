@@ -47,8 +47,12 @@ public enum UIElements {
             let k = "\(e.label)|\(Int(e.frame.midX / 8))|\(Int(e.frame.midY / 8))"
             return seen.insert(k).inserted
         }
+        // Controls first; plain text fills what's left, up to 40 (a long page's paragraphs would crowd them out).
+        let controls = out.filter { $0.role != "text" }.prefix(maxCount)
+        let texts = out.filter { $0.role == "text" }.prefix(min(40, max(0, maxCount + 30 - controls.count)))
+        out = Array(controls) + Array(texts)
         out.sort { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
-        return Array(out.prefix(maxCount)) + menuExtras(area: area)
+        return out + menuExtras(area: area)
     }
 
     /// Status icons on the right of the menu bar, named by their app (MOS, LinearMouse, Wi-Fi...).
@@ -95,9 +99,12 @@ public enum UIElements {
             }
             // Off-screen parts of a long page: skip the branch (its children are off-screen too, mostly).
             if !f.isNull, depth > 1, !f.intersects(visible) { continue }
-            let kind = sub == "AXSearchField" ? "search" : sub == "AXTabButton" ? "tab" : roles[role]
+            // Short labels (sidebar folders in Obsidian, Finder's file names, web list items) are often plain text
+            // in a clickable group, with no button role: list them as "text" so they can be pressed too.
+            let shortText = role == "AXStaticText" ? str(v[4]).flatMap { t in t.count >= 2 && t.count <= 40 && !t.contains("\n") ? t : nil } : nil
+            let kind = sub == "AXSearchField" ? "search" : sub == "AXTabButton" ? "tab" : role == "AXRow" ? "row" : shortText != nil ? "text" : roles[role]
             if let kind, !f.isNull, f.width >= 4, f.height >= 4, visible.contains(CGPoint(x: f.midX, y: f.midY)) {
-                var label = str(v[2]) ?? str(v[3]) ?? ""
+                var label = shortText ?? str(v[2]) ?? str(v[3]) ?? ""
                 if ["field", "search", "text area", "combo"].contains(kind) {
                     let value = str(v[4]).map { "\"\(String($0.prefix(30)))\"" }
                     let hint = str(v[5]) ?? ""
@@ -105,7 +112,7 @@ public enum UIElements {
                 } else if label.isEmpty, kind == "checkbox" || kind == "option" || kind == "switch" {
                     label = str(v[4]) ?? ""
                 }
-                if label.isEmpty, kind == "link" || kind == "button" { label = childText(el) }
+                if label.isEmpty, kind == "link" || kind == "button" || kind == "row" { label = childText(el) }
                 label = label.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
                 if !label.isEmpty || ["field", "search", "text area"].contains(kind) {
                     out.append(UIElement(role: kind, label: String(label.prefix(50)), frame: f))
@@ -116,6 +123,22 @@ public enum UIElements {
                 for k in kids.prefix(300) { queue.append((k, depth + 1)) }
             }
         }
+    }
+
+    /// Dev aid: role paths of elements whose text contains `text`.
+    public static func find(text: String, app pid: pid_t?) -> String {
+        guard let pid else { return "no app" }
+        let app = AXUIElementCreateApplication(pid); enableWebAccessibility(app)
+        var q: [(AXUIElement, String)] = [(app, "")], i = 0, out = ""
+        while i < q.count, i < 30000 {
+            let (e, path) = q[i]; i += 1
+            let r = attr(e, kAXRoleAttribute) as? String ?? "", sr = attr(e, kAXSubroleAttribute) as? String ?? ""
+            let t = [attr(e, kAXValueAttribute), attr(e, kAXTitleAttribute), attr(e, kAXDescriptionAttribute)].compactMap { $0 as? String }.joined(separator: "|")
+            let acts = (attr(e, "AXActionNames") as? [String])?.joined(separator: ",") ?? ""
+            if t.contains(text) { out += "\(path) -> \(r) \(sr) '\(t.prefix(60))' frame:\(frame(e).map { "\($0)" } ?? "-") \(acts)\n" }
+            for k in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { q.append((k, String((path + "/" + r.dropFirst(2) + (sr.isEmpty ? "" : "(\(sr.dropFirst(2)))")).suffix(160)))) }
+        }
+        return out + "visited \(i)\n"
     }
 
     /// A link or button without its own name: the text inside it.

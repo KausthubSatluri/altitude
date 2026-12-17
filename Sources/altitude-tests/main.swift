@@ -345,6 +345,7 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
         check(Agent.isDestructive(["key": "cmd+w"]) && Agent.isDestructive(["key": "backspace"]) && Agent.isDestructive(["key": "cmd+backspace"]) && !Agent.isDestructive(["key": "cmd+t"]) && !Agent.isDestructive(["click": [1, 2]]), "closing and deleting keys are recognised")
         check(Agent.isDestructive(["press": 3, "_label": "Discard drafts"]) && !Agent.isDestructive(["press": 3, "_label": "Compose"]), "delete buttons pressed from the list count as deleting")
         check(Agent.isSelecting(["drag": [1, 2, 3, 4]]) && Agent.isSelecting(["key": "shift+down"]) && Agent.isSelecting(["key": "cmd+a"]) && !Agent.isSelecting(["key": "down"]), "selections are recognised")
+        check(Agent.problem(["window": ["Obsidian", "monitor"]], width: 100, height: 100) == nil && Agent.problem(["window": ["Obsidian", 2]], width: 100, height: 100) == nil && Agent.problem(["window": ["Obsidian", 1, 2]], width: 100, height: 100) != nil, "window can move an app to another screen")
         check(Agent.problem(["press": 3], width: 100, height: 100) == nil && Agent.problem(["press": "x"], width: 100, height: 100) != nil, "press takes an element number")
         check(Agent.problem(["screen": 2], width: 100, height: 100) == nil && Agent.problem(["screen": "monitor"], width: 100, height: 100) == nil, "screen takes a number or a name")
     }

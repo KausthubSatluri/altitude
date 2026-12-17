@@ -85,6 +85,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if args0[i + 1] == "kokoro" { AppModel.shared.downloadVoice() }
                 else if let m = WhisperModel.all.first(where: { $0.id == args0[i + 1] }) { AppModel.shared.download(m) }
             }
+            // `--ax-find <text> <file>`: write the raw Accessibility path of elements in the front app whose text matches.
+            if let i = args0.firstIndex(of: "--ax-find"), i + 2 < args0.count {
+                let want = args0[i + 1], out = args0[i + 2]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    let text = UIElements.find(text: want, app: InputDriver.appInFront()?.processIdentifier)
+                    try? text.write(toFile: out, atomically: true, encoding: .utf8); exit(0)
+                }
+            }
             // `--ax-dump <file>`: write the element list the model would get (front app, pointer's display) and quit.
             if let i = args0.firstIndex(of: "--ax-dump"), i + 1 < args0.count {
                 let out = args0[i + 1]
