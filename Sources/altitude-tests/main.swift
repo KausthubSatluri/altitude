@@ -321,6 +321,7 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
     check(r.prompts.count == 5 && r.prompts[4].contains("You said the task is done"), "a long task re-checks once before ending (\(r.prompts.count): \(r.prompts.last ?? ""))")
     r = await replay([#"{"plan":"open app; type; save","actions":[{"move":[5,5]}],"done":false}"#, done])
     check(r.prompts[1].contains("Your plan: open app; type; save"), "the plan is shown back every step")
+    check(r.prompts[0].hasPrefix("NEW REQUEST") && !r.prompts[1].contains("NEW REQUEST"), "a new request is marked once, so old tasks aren't redone")
 
     // A request split by a pause: the second half arrives while the model is answering the first.
     do {

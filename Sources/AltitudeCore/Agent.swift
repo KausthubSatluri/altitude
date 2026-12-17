@@ -53,6 +53,7 @@ public final class Agent: @unchecked Sendable {
     private var lastSentHash: UInt64?
     private var annotationID = 0
     private var goal: [String] = []          // the user's words for the current task, repeated each step so long tasks keep their aim
+    private var newTask = false              // the first step of a new request: earlier requests are finished
     private var actedSteps = 0               // steps that changed the screen, this task
     private var verifying = false            // asked the model to re-check a "done" on a long task
     private var verified = false
@@ -137,7 +138,7 @@ public final class Agent: @unchecked Sendable {
         defer { emit(.working(false)) }
         var pending = takeInbox()
         var steps = 0, failures = 0
-        goal = []; actedSteps = 0; verifying = false; verified = false
+        goal = []; actedSteps = 0; verifying = false; verified = false; newTask = true
         plan = ""; feedback = []; badReplies = 0; idleSteps = 0; lastSay = ""
         while !Task.isCancelled {
             if pending.isEmpty { pending = takeInbox() }
@@ -195,7 +196,7 @@ public final class Agent: @unchecked Sendable {
         Reply with ONE JSON object and nothing else, keys in this order:
         {"status":"2-4 word title of the whole task, the same every turn (e.g. Mow the lawn)","seen":"what the screenshot shows about your last actions' result, max 15 words","plan":"first turn of a multi-step task only: the steps, short, separated by ;","say":"usually empty: only a start line for a long task, an answer, a question or the final result (spoken aloud)","actions":[...],"note":"what you did this turn, max 12 words","done":true|false}
         Coordinates are pixels of this screenshot (its size is given each turn). One action per object:
-        {"click":[x,y]} {"double":[x,y]} {"right":[x,y]} {"move":[x,y]} {"drag":[x1,y1,x2,y2]} {"scroll":[x,y,dy]} (dy<0 scrolls down)
+        {"click":[x,y]} {"double":[x,y]} {"right":[x,y]} {"move":[x,y]} {"drag":[x1,y1,x2,y2]} {"scroll":[x,y,dy]} (at a point over the content; dy<0 scrolls down; -10 is about half a screen, -20 a full screen; to jump to the top or bottom use cmd+up / cmd+down)
         {"type":"text"} {"key":"cmd+s"} {"hold":["w",1.5]} (hold keys for games, max 5 s) {"open":"App name or https URL"} {"wait":0.5}
         {"path":[x1,y1,x2,y2,x3,y3,...]} (one mouse-down drag through all points: freehand drawing, curves)
         {"window":["App name",x,y,w,h]} (move/resize that app's front window, in screenshot pixels: halves, quarters, exact splits)
@@ -239,6 +240,11 @@ public final class Agent: @unchecked Sendable {
         let unchanged = frame.hash == lastSentHash && newMessages.isEmpty && !verifying
         goal = Array((goal + newMessages.map { String($0.prefix(240)) }.filter { !goal.contains($0) }).suffix(4))
         var text = newMessages.isEmpty ? "Continue. The task: " + goal.joined(separator: " / ") : "User: " + newMessages.joined(separator: " / ")
+        if newTask && !newMessages.isEmpty {
+            // Earlier turns are history, not open work: without this the model re-answers the last task.
+            text = "NEW REQUEST (earlier requests are finished; do not redo or re-answer them, use them only as context). " + text
+            newTask = false
+        }
         if !plan.isEmpty { text += "\nYour plan: " + plan }
         if !feedback.isEmpty { text += "\n" + feedback.joined(separator: "\n") }
         feedback = []
@@ -446,7 +452,7 @@ public final class Agent: @unchecked Sendable {
         else if let v = a["right"] { let n = nums(v); guard n.count >= 2 else { return "bad arguments" }; describe("right click"); await input.click(pt(n[0], n[1]), right: true) }
         else if let v = a["move"] { let n = nums(v); guard n.count >= 2 else { return "bad arguments" }; await input.move(to: pt(n[0], n[1])) }
         else if let v = a["drag"] { let n = nums(v); guard n.count >= 4 else { return "bad arguments" }; describe("drag"); await input.drag(pt(n[0], n[1]), pt(n[2], n[3])) }
-        else if let v = a["scroll"] { let n = nums(v); guard n.count >= 3 else { return "bad arguments" }; await input.scroll(at: pt(n[0], n[1]), dy: Int(n[2])) }
+        else if let v = a["scroll"] { let n = nums(v); guard n.count >= 3 else { return "bad arguments" }; describe("scroll \(Int(n[2]))"); await input.scroll(at: pt(n[0], n[1]), dy: Int(n[2])) }
         else if let t = (a["type"] as? String) ?? (a["type"] as? NSNumber)?.stringValue {
             input.keyTarget = await InputDriver.keyboardTarget()
             // Passwords are typed by the person, never by the model.

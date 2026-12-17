@@ -104,8 +104,8 @@ public struct Settings: Codable, Sendable {
     // Agent / token budget
     public var maxSteps: Int = 200        // a usage check-in after this many steps; long tasks then continue on OK
     public var screenshotWidth: Int = 1024
-    public var historyTurns: Int = 4
-    public var contextBudgetTokens: Int = 6000
+    public var historyTurns: Int = 10
+    public var contextBudgetTokens: Int = 12000
     public var dryRun: Bool = false
 
     public init() {}

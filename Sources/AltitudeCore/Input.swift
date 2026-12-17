@@ -198,9 +198,18 @@ public final class InputDriver: @unchecked Sendable {
     public func scroll(at p: CGPoint, dy: Int) async {
         await move(to: p)
         onCursor?(p, .scroll)
-        guard !dryRun, let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(dy), wheel2: 0, wheel3: 0) else { return }
-        e.location = p
-        e.post(tap: .cghidEventTap)
+        // One "line" event moves a browser only a few pixels, so dy=-5 barely scrolled and the model kept
+        // retrying. dy counts 50-point steps (-20 is about a full screen), sent as small pixel events.
+        guard !dryRun else { return }
+        var left = dy * 50
+        while left != 0 {
+            let part = left > 0 ? min(left, 100) : max(left, -100)
+            left -= part
+            guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(part), wheel2: 0, wheel3: 0) else { return }
+            e.location = p
+            e.post(tap: .cghidEventTap)
+            try? await Task.sleep(nanoseconds: 12_000_000)
+        }
     }
 
     public func type(_ text: String) async {
