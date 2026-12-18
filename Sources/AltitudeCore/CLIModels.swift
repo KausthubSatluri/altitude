@@ -1,7 +1,7 @@
 import Foundation
 
 /// Uses a coding-agent CLI as a plain vision model: Claude Code (`claude`) or Codex (`codex`).
-/// Each call is one reply with every tool turned off, so the CLI only "thinks"; Altitude does the clicking.
+/// Each call is one reply with every tool turned off, so the CLI only "thinks"; Daedalus does the clicking.
 /// They use the user's existing CLI login (Claude or ChatGPT plan), so no API key is needed.
 public enum CLIModel {
     /// Login-shell PATH, so a GUI app finds CLIs installed by npm, Homebrew, bun, etc.
@@ -106,7 +106,7 @@ public enum CLIModel {
                 if config.kind == .claudeCode, !text.isEmpty, Self.isMessageStop(o) { job.process.terminate(); break }
             }
             // Not waitUntilExit(): after terminate() it can miss the exit and block forever (the step never
-            // returns and Altitude stops taking requests). Poll briefly instead; a CLI still running is ended.
+            // returns and Daedalus stops taking requests). Poll briefly instead; a CLI still running is ended.
             for _ in 0..<100 where job.process.isRunning { try? await Task.sleep(nanoseconds: 20_000_000) }
             if job.process.isRunning { kill(job.process.processIdentifier, SIGKILL) }
             if let failure { throw ProviderError(message: "\(config.name): \(failure.prefix(400))") }
@@ -188,7 +188,7 @@ public enum CLIModel {
     }
 
     /// Keeps one `claude` process started ahead of time, which hides its ~1.3 s startup. The spare is
-    /// replaced after each use and ended after 60 idle seconds, so nothing lingers when Altitude is idle.
+    /// replaced after each use and ended after 60 idle seconds, so nothing lingers when Daedalus is idle.
     public final class Pool: @unchecked Sendable {
         public static let shared = Pool()
         private var spare: Spare?

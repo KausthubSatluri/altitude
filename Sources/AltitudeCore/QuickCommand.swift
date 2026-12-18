@@ -70,7 +70,7 @@ public enum QuickCommand: Equatable, Sendable {
     }
 
     /// "Stop", "wait, stop": end the running task at once.
-    /// Plain commands that are safe to accept from a voice Altitude is only fairly sure about.
+    /// Plain commands that are safe to accept from a voice Daedalus is only fairly sure about.
     public static func isKnown(_ text: String) -> Bool {
         if isStop(text) || parseAll(text) != nil { return true }
         let words = normalize(text).split(separator: " ")

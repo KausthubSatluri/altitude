@@ -1,3 +1,5 @@
+> **Daedalus** is a fork of [Altitude](https://github.com/carbongotfound/altitude): say "Daedalus" to wake it and "dismissed" to send it away. Below is Altitude's own README.
+
 # Altitude
 
 ```sh

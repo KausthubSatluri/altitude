@@ -2,8 +2,8 @@ import AltitudeCore
 import AppKit
 import SwiftUI
 
-/// "Drag Altitude into the list" helper: opens the right System Settings pane and floats a small panel
-/// next to it holding a draggable Altitude.app tile. Closes itself once the permission is granted.
+/// "Drag Daedalus into the list" helper: opens the right System Settings pane and floats a small panel
+/// next to it holding a draggable Daedalus.app tile. Closes itself once the permission is granted.
 @MainActor
 final class PermissionHelper {
     enum Kind: String { case accessibility = "Accessibility", screen = "Screen Recording" }
@@ -12,7 +12,7 @@ final class PermissionHelper {
     private var timer: Timer?
 
     func request(_ kind: Kind) {
-        // Ask the system first: this usually adds Altitude to the list and shows macOS's own prompt.
+        // Ask the system first: this usually adds Daedalus to the list and shows macOS's own prompt.
         switch kind {
         case .accessibility: InputDriver.requestTrust()
         case .screen: Screen.requestPermission()
@@ -68,8 +68,8 @@ final class PermissionHelper {
         if p.frame.origin != origin { p.setFrameOrigin(origin) }
     }
 
-    /// For a switch that's on but not detected: macOS kept the grant for an older build of Altitude.
-    /// Clearing Altitude's entries (only its own) lets the next request start fresh.
+    /// For a switch that's on but not detected: macOS kept the grant for an older build of Daedalus.
+    /// Clearing Daedalus's entries (only its own) lets the next request start fresh.
     static func resetAndRelaunch() {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
@@ -100,24 +100,24 @@ struct DragHelperView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(granted ? "\(kind.rawValue) is on" : "Drag Altitude into the \(kind.rawValue) list")
+                Text(granted ? "\(kind.rawValue) is on" : "Drag Daedalus into the \(kind.rawValue) list")
                     .font(.system(size: 13, weight: .medium))
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.muted).frame(width: 20, height: 20).contentShape(Rectangle()) }
                     .buttonStyle(.plain).accessibilityLabel("Close")
             }
             HStack(spacing: 12) {
-                // The tile is a real file drag of Altitude.app; System Settings accepts it as "add app".
+                // The tile is a real file drag of Daedalus.app; System Settings accepts it as "add app".
                 HStack(spacing: 8) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)).resizable().frame(width: 36, height: 36)
-                    Text("Altitude").font(.system(size: 13, weight: .medium))
+                    Text("Daedalus").font(.system(size: 13, weight: .medium))
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Palette.raised))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.accent.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
                 .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
                 .help("Drag into the list in System Settings")
-                .accessibilityLabel("Altitude app. Drag into the System Settings list.")
+                .accessibilityLabel("Daedalus app. Drag into the System Settings list.")
                 Image(systemName: granted ? "checkmark.circle.fill" : "arrow.up")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(granted ? Palette.positive : Palette.muted)
@@ -125,17 +125,17 @@ struct DragHelperView: View {
                     .animation(granted ? Motion.quick : .easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: bob)   // points the way to drag
                 Spacer()
             }
-            Text(granted ? (kind == .screen ? "Reopen Altitude so it can see the screen." : "All set.")
+            Text(granted ? (kind == .screen ? "Reopen Daedalus so it can see the screen." : "All set.")
                  : "Already listed? Just switch it on.")
                 .font(.system(size: 12)).foregroundStyle(Palette.secondary)
             if kind == .screen {   // macOS often reports the grant only after a relaunch, so offer it right away
-                Button(granted ? "Reopen Altitude" : "Switched it on? Reopen Altitude") { PermissionHelper.relaunch() }
+                Button(granted ? "Reopen Daedalus" : "Switched it on? Reopen Daedalus") { PermissionHelper.relaunch() }
                     .buttonStyle(AltButtonStyle(kind: .primary, height: 28))
             }
             if !granted {
                 Button("On but not detected? Reset and reopen") { PermissionHelper.resetAndRelaunch() }
                     .buttonStyle(AltButtonStyle(kind: .plain, height: 24))
-                    .accessibilityHint("Clears Altitude's old permission entries, then reopens it so you can allow it again")
+                    .accessibilityHint("Clears Daedalus's old permission entries, then reopens it so you can allow it again")
             }
         }
         .padding(16)

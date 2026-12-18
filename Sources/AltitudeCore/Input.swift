@@ -19,7 +19,7 @@ public final class InputDriver: @unchecked Sendable {
         if let p = keyTarget, NSWorkspace.shared.frontmostApplication?.processIdentifier != p { e.postToPid(p) }
         else { e.post(tap: .cghidEventTap) }
     }
-    /// Keystrokes before this moment aren't "the user typing": our own, or the Return that just sent Altitude a request.
+    /// Keystrokes before this moment aren't "the user typing": our own, or the Return that just sent Daedalus a request.
     public var ignoreKeysUntil = Date.distantPast
     private var agentPoint: CGPoint?
     /// The app whose window the agent last clicked: keystrokes go there. With two screens the "frontmost" app is
@@ -179,11 +179,11 @@ public final class InputDriver: @unchecked Sendable {
         send(false)
     }
 
-    /// The app keystrokes are for. They're posted to it directly: Altitude's overlay can stay the key window (so you
+    /// The app keystrokes are for. They're posted to it directly: Daedalus's overlay can stay the key window (so you
     /// can type to it) while another app is in front, and system-wide keys would land in the overlay's field.
     @MainActor public static func keyboardTarget() async -> pid_t? {
         if let f = NSWorkspace.shared.frontmostApplication, f.processIdentifier != getpid() { return f.processIdentifier }
-        // Altitude itself is in front (just launched, or you typed into its window): hand over to the app on top.
+        // Daedalus itself is in front (just launched, or you typed into its window): hand over to the app on top.
         guard let target = appInFront() else { return nil }
         let pid = target.processIdentifier
         target.activate()
@@ -203,7 +203,7 @@ public final class InputDriver: @unchecked Sendable {
         return p
     }
 
-    /// The owner of the top normal window under a point (not Altitude).
+    /// The owner of the top normal window under a point (not Daedalus).
     @MainActor static func appAt(_ p: CGPoint) -> pid_t? {
         let me = getpid()
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -215,7 +215,7 @@ public final class InputDriver: @unchecked Sendable {
         return nil
     }
 
-    /// The app you're working in: the frontmost one, or when that's Altitude, the owner of the top window.
+    /// The app you're working in: the frontmost one, or when that's Daedalus, the owner of the top window.
     public static func appInFront() -> NSRunningApplication? {
         let me = getpid()
         if let f = NSWorkspace.shared.frontmostApplication, f.processIdentifier != me { return f }

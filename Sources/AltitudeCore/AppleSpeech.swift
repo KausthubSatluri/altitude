@@ -22,7 +22,7 @@ public protocol LiveTranscriber: AnyObject, Sendable {
 
 public enum AppleSpeech {
     /// A ready transcriber when this Mac has Apple's on-device English speech model installed, else nil.
-    /// Never downloads anything: without the model, Altitude keeps using Whisper.
+    /// Never downloads anything: without the model, Daedalus keeps using Whisper.
     public static func make(language: String = "en-US") async -> LiveTranscriber? {
         guard #available(macOS 26, *) else { return nil }
         return await AppleLiveTranscriber.make(language: language)

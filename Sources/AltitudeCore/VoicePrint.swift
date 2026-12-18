@@ -65,7 +65,7 @@ public final class VoicePrint: @unchecked Sendable {
     }
 
     /// What to do with a finished turn. `share`: how much of it came from the room rather than the Mac (nil: unknown or
-    /// nothing playing). `known`: the words are a plain command Altitude knows, like "stop" or "open Spotify".
+    /// nothing playing). `known`: the words are a plain command Daedalus knows, like "stop" or "open Spotify".
     public static func accepts(_ sim: Float, share: Float?, known: Bool) -> Bool {
         if sim >= threshold - 0.08 { return true }                       // a whole turn is judged a little more gently
         if let share, share > 0.15, sim >= threshold - 0.26 { return true }   // not the Mac, and not clearly someone else

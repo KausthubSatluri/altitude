@@ -2,7 +2,7 @@ import AltitudeCore
 import AVFoundation
 import SwiftUI
 
-/// The main window: one short page. Type or open Altitude; everything else lives in Settings.
+/// The main window: one short page. Type or open Daedalus; everything else lives in Settings.
 struct HomeView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.openSettings) private var openSettings
@@ -14,19 +14,19 @@ struct HomeView: View {
             HStack(spacing: 14) {
                 Image(nsImage: AltitudeLogo.image(size: 44)).resizable().frame(width: 44, height: 44).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Altitude").font(.system(size: 20, weight: .medium))
+                    Text("Daedalus").font(.system(size: 20, weight: .medium))
                     Text("Say or type what to do. It clicks and types in your apps; move the mouse to take over.")
                         .font(.system(size: 13)).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Composer(placeholder: "What should Altitude do?") { text in
+            Composer(placeholder: "What should Daedalus do?") { text in
                 NSApp.keyWindow?.orderOut(nil)   // get out of the way of the apps it's about to use
                 OverlayController.shared.show()
                 model.send(text)
             }
             HStack(spacing: 12) {
                 Button { OverlayController.shared.show(listen: true) } label: {
-                    HStack(spacing: 8) { Text("Open Altitude"); Keycap(text: HotKey.describe(model.settings.hotkey)) }
+                    HStack(spacing: 8) { Text("Open Daedalus"); Keycap(text: HotKey.describe(model.settings.hotkey)) }
                 }
                 .buttonStyle(AltButtonStyle(kind: .secondary))
                 Spacer()
@@ -164,7 +164,7 @@ struct Onboarding: View {
             HStack(spacing: 16) {
                 Image(nsImage: AltitudeLogo.image(size: 56)).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Set up Altitude").font(.system(size: 20, weight: .medium))
+                    Text("Set up Daedalus").font(.system(size: 20, weight: .medium))
                     Text("It needs to see your screen and use your mouse and keyboard. Screen images and audio are never stored.")
                         .font(.system(size: 13)).foregroundStyle(Palette.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -172,7 +172,7 @@ struct Onboarding: View {
             VStack(spacing: 4) {
                 AccessRow(title: "Screen Recording", detail: "See what's on screen", ok: perms.screen) { PermissionHelper.shared.request(.screen) }
                 AccessRow(title: "Accessibility", detail: "Click and type for you", ok: perms.accessibility) { PermissionHelper.shared.request(.accessibility) }
-                AccessRow(title: "Microphone", detail: "Optional, to talk to Altitude", ok: perms.mic) { Listener.requestPermission { _ in } }
+                AccessRow(title: "Microphone", detail: "Optional, to talk to Daedalus", ok: perms.mic) { Listener.requestPermission { _ in } }
                 HStack(spacing: 8) {
                     Color.clear.frame(width: 6, height: 6)
                     Text("Shortcut").font(.system(size: 13, weight: .medium))

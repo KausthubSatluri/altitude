@@ -35,13 +35,17 @@ public enum WakeWord {
     /// Ordinary words with the same consonants.
     private static let everyday: Set<String> = ["did alice", "dad else", "dead loss", "did less", "dead less", "doodles", "diddles", "daddy less", "did lose", "dude alas"]
 
-    /// "You are dismissed": end the session and go to sleep.
+    /// "Dismissed", on its own or as "you're / you are / your dismissed": end the session and go to sleep. Nothing longer, so
+    /// "the case was dismissed" isn't one.
     public static func isDismissal(_ text: String) -> Bool {
-        var t = text.lowercased().replacingOccurrences(of: "’", with: "'").filter { $0.isLetter || $0 == " " || $0 == "'" }
-            .split(separator: " ").joined(separator: " ")
-        if let rest = called(text), !rest.isEmpty { t = rest.lowercased().filter { $0.isLetter || $0 == " " || $0 == "'" } }
-        for p in ["okay ", "ok ", "alright ", "all right ", "great ", "thanks ", "thank you ", "cool ", "that's all ", "that's it "] where t.hasPrefix(p) { t.removeFirst(p.count) }
-        for e in [" daedalus", " now", " thanks", " thank you"] where t.hasSuffix(e) { t.removeLast(e.count) }
-        return ["you are dismissed", "you're dismissed", "your dismissed", "you are dismiss", "you dismissed", "dismissed", "go to sleep", "you can go to sleep"].contains(t)
+        var t = text
+        if let rest = called(text), !rest.isEmpty { t = rest }
+        var w = t.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "\u{2019}" }).map { $0.filter(\.isLetter) }
+        let soft: Set<String> = ["okay", "ok", "alright", "great", "thanks", "thank", "you", "cool", "and", "now", "you're", "youre", "your", "are", "ur", "daedalus", "please", "that's", "thats", "all", "all", "right", "it", "for", "today"]
+        if w == ["go", "to", "sleep"] || w == ["you", "can", "go", "to", "sleep"] { return true }
+        guard w.count <= 7, let i = w.firstIndex(where: { $0 == "dismissed" || $0 == "dismiss" }) else { return false }
+        if w[i] == "dismiss", i == 0 { return false }   // "dismiss" alone is for something on screen
+        w.remove(at: i)
+        return w.allSatisfy(soft.contains)
     }
 }

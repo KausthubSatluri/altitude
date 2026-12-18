@@ -199,7 +199,7 @@ struct DrawIn: ViewModifier {
     }
 }
 
-/// Altitude's own pointer: a black arrow with a white outline, a little larger than the system one; a ring on clicks.
+/// Daedalus's own pointer: a black arrow with a white outline, a little larger than the system one; a ring on clicks.
 struct AgentCursor: View {
     var pressed: Bool
     var body: some View {

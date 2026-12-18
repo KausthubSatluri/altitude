@@ -202,7 +202,7 @@ public final class Agent: @unchecked Sendable {
             if steps >= settings.maxSteps {
                 // Usage checkpoint (the original's limit notice): Continue for another batch of steps, or Return.
                 status("Paused for a usage check", speak: true)
-                emit(.confirm("Altitude has taken \(steps) steps (\(totalTokens) tokens) on this task. Keep going?"))
+                emit(.confirm("Daedalus has taken \(steps) steps (\(totalTokens) tokens) on this task. Keep going?"))
                 let ok = await withCheckedContinuation { c in lock.withLock { confirmation = c } }
                 if !ok || Task.isCancelled { return }
                 steps = 0
@@ -250,7 +250,7 @@ public final class Agent: @unchecked Sendable {
 
     var systemPrompt: String {
         var s = """
-        You are Altitude. You see the user's Mac in a screenshot each turn and operate it with mouse and keyboard actions, working alongside them.
+        You are Daedalus. You see the user's Mac in a screenshot each turn and operate it with mouse and keyboard actions, working alongside them.
         Speed matters: answer immediately without deliberating; think as little as possible.
         The user speaks; a pause can split one sentence into messages joined by " / ": read them together as one request.
         Reply with ONE JSON object and nothing else, keys in this order:
@@ -281,8 +281,8 @@ public final class Agent: @unchecked Sendable {
         {"confirm":"question"} BEFORE sending a message or email, paying, or permanently deleting. {"remember":"fact about the user's preferences"} (only a lasting preference they state as one, never how to do a single request)
         {"handoff":"what the person should do"} when the next step needs them: signing in, typing a password, a code sent to their phone, a human-verification check, or anything you tried twice without success. You continue after they press Continue.
         How to work:
-        Browsers: for a new tab use cmd+t (or {"open":"https://..."}, which types it into a new tab), cmd+l to edit the address, cmd+w to close a tab, cmd+[ / cmd+] for back/forward. Tabs may be hidden (a collapsed sidebar or compact mode): switch with ctrl+tab or cmd+1...9 instead of looking for them, and never click the app's Dock icon or open the browser again to get a new tab. To use a window that is behind another, just click it (Altitude brings it forward first); don't use "window" on an app just to focus it. To switch to another app, use {"open":"App name"} (it brings that app forward); don't use cmd+tab, which picks whichever app was used last and often the wrong one with two screens. A small floating browser window over the main one (a link preview) hides new tabs, which open behind it: close it first (Escape or its close button). If a new tab still isn't visible, don't open another one.
-        Messages are the user's own words: type exactly what they dictated, as them. Never add "written by Altitude", "sent by Altitude", a signature or any note about yourself, even if earlier messages had one, unless this request asks for it.
+        Browsers: for a new tab use cmd+t (or {"open":"https://..."}, which types it into a new tab), cmd+l to edit the address, cmd+w to close a tab, cmd+[ / cmd+] for back/forward. Tabs may be hidden (a collapsed sidebar or compact mode): switch with ctrl+tab or cmd+1...9 instead of looking for them, and never click the app's Dock icon or open the browser again to get a new tab. To use a window that is behind another, just click it (Daedalus brings it forward first); don't use "window" on an app just to focus it. To switch to another app, use {"open":"App name"} (it brings that app forward); don't use cmd+tab, which picks whichever app was used last and often the wrong one with two screens. A small floating browser window over the main one (a link preview) hides new tabs, which open behind it: close it first (Escape or its close button). If a new tab still isn't visible, don't open another one.
+        Messages are the user's own words: type exactly what they dictated, as them. Never add "written by Daedalus", "sent by Daedalus", a signature or any note about yourself, even if earlier messages had one, unless this request asks for it.
         Your work vs. the user's: when asked to make something new (a note, document, event, list, folder), create a new one first (cmd+n or the app's New button) and confirm it's empty before typing; never type into, rename or rearrange the user's existing notes, documents or files unless asked.
         Closing and deleting: close or delete ONLY what the user named, nothing else; if unsure which one they mean, ask. Close tabs, windows, emails or notes ONE per step (click it or press its element, then cmd+w or delete), then look again: everything shifts after each close, so old positions now point at something else. To remove part of a text, never drag to select: click at its start, extend with shift+down / shift+end, check the highlighted selection on the next screenshot, then press backspace. If you closed or deleted the wrong thing, say so right away and undo it (cmd+z; cmd+shift+t reopens a closed tab).
         Mission Control: open it with {"open":"Mission Control"} (once; it toggles) and close it with escape. It often doesn't show in screenshots (just a faint overlay): after opening it, trust that it opened; don't open it again or wait for it.
@@ -571,7 +571,7 @@ public final class Agent: @unchecked Sendable {
                           "left_click": "click", "sleep": "wait", "launch": "open", "url": "open"]
 
     /// Splits an object holding several actions ({"type":"hi","key":"return"}) into single actions, in a natural order,
-    /// and maps common alternative names (press, text, sleep...) to Altitude's.
+    /// and maps common alternative names (press, text, sleep...) to Daedalus's.
     static func expand(_ a: [String: Any]) -> [[String: Any]] {
         var named: [String: Any] = [:]
         for (k, v) in a {
@@ -674,7 +674,7 @@ public final class Agent: @unchecked Sendable {
     func perform(_ a: [String: Any], frame: Frame) async throws -> String? {
         if await input.yieldToUser(cancelled: { Task.isCancelled }) { status("Resuming", speak: false) }
         try Task.checkCancellation()
-        // With Altitude itself in front, a first click into another app only activates it: hand over focus first.
+        // With Daedalus itself in front, a first click into another app only activates it: hand over focus first.
         if !Set(a.keys).isDisjoint(with: ["click", "double", "right", "drag", "path"]),
            await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }) {
             _ = await input.agentKeyTarget()

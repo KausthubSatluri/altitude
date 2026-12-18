@@ -140,7 +140,7 @@ struct AudioTimeline {
     mutating func clear() { samples = [] }
 }
 
-/// What the Mac is playing (every app but Altitude), as 16 kHz mono. Uses the Screen Recording permission Altitude
+/// What the Mac is playing (every app but Daedalus), as 16 kHz mono. Uses the Screen Recording permission Daedalus
 /// already has. Nothing is stored.
 public final class SystemAudio: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     public var onAudio: (@Sendable ([Float], Double) -> Void)?

@@ -18,7 +18,7 @@ struct AltitudeApp: App {
     }
 
     var body: some Scene {
-        Window("Altitude", id: "home") {
+        Window("Daedalus", id: "home") {
             HomeView().environmentObject(model)
                 .frame(width: 520).fixedSize()
         }
@@ -26,19 +26,19 @@ struct AltitudeApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About Altitude") { NSApp.orderFrontStandardAboutPanel(options: [.applicationIcon: NSApp.applicationIconImage as Any]) }
+                Button("About Daedalus") { NSApp.orderFrontStandardAboutPanel(options: [.applicationIcon: NSApp.applicationIconImage as Any]) }
             }
             WindowCommands(model: model)
             CommandMenu("Session") {
-                Button("Open Altitude  (\(HotKey.describe(model.settings.hotkey)))") { OverlayController.shared.toggle() }
-                Button("Type to Altitude") { OverlayController.shared.show(); OverlayController.shared.focusTyping() }.keyboardShortcut("l", modifiers: .command)
+                Button("Open Daedalus  (\(HotKey.describe(model.settings.hotkey)))") { OverlayController.shared.toggle() }
+                Button("Type to Daedalus") { OverlayController.shared.show(); OverlayController.shared.focusTyping() }.keyboardShortcut("l", modifiers: .command)
                 Button(model.voiceMode ? "Switch to Typing" : "Switch to Voice") { model.toggleVoice() }.keyboardShortcut("d", modifiers: .command)
                 Button("Stop Task") { model.stop() }.keyboardShortcut(".", modifiers: .command)
                 Divider()
                 Button("Clear Drawings") { model.clearDrawings() }.keyboardShortcut("k", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .help) {
-                Button("Altitude Help") { NSWorkspace.shared.open(URL(string: "https://github.com/carbongotfound/altitude#readme")!) }
+                Button("Daedalus Help") { NSWorkspace.shared.open(URL(string: "https://github.com/carbongotfound/altitude#readme")!) }
                 Button("Send Feedback…") { AppDelegate.sendFeedback() }
             }
         }
@@ -48,7 +48,7 @@ struct AltitudeApp: App {
     }
 }
 
-/// Window › Altitude (⌘0). Also hands `openWindow` to the model, which AppKit code can't reach.
+/// Window › Daedalus (⌘0). Also hands `openWindow` to the model, which AppKit code can't reach.
 struct WindowCommands: Commands {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -57,7 +57,7 @@ struct WindowCommands: Commands {
         let _ = model.openHome = { [openWindow] in openWindow(id: "home") }
         CommandGroup(replacing: .newItem) {}
         CommandGroup(before: .windowList) {
-            Button("Altitude") { model.showHome() }.keyboardShortcut("0", modifiers: .command)
+            Button("Daedalus") { model.showHome() }.keyboardShortcut("0", modifiers: .command)
             Divider()
         }
     }
@@ -215,14 +215,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(0) }
             }
-            // `--hear <audio file>`: speak to Altitude with a recording instead of the microphone.
+            // `--hear <audio file>`: speak to Daedalus with a recording instead of the microphone.
             if let i = CommandLine.arguments.firstIndex(of: "--hear"), i + 1 < CommandLine.arguments.count {
                 OverlayController.shared.show()
                 AppModel.shared.startListening(recording: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
             }
             // `--run "instruction"`: open the overlay and start a task (scripting and end-to-end tests).
             let args = CommandLine.arguments
-            // `--hide-others`: a clean desktop for recordings; everything comes back when Altitude quits.
+            // `--hide-others`: a clean desktop for recordings; everything comes back when Daedalus quits.
             if args.contains("--hide-others") { NSApp.hideOtherApplications(nil); self.hidOthers = true }
             if let i = args.firstIndex(of: "--run"), i + 1 < args.count {
                 OverlayController.shared.show()
@@ -234,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if args.contains(where: { ["--run", "--overlay", "--demo", "--hear", "--settings"].contains($0) }) {   // scripted: overlay only, no main window
                 DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.hasPrefix("home") == true }.forEach { $0.orderOut(nil) } }
             }
-            // A plain launch always shows the window, even if it was closed when Altitude last quit.
+            // A plain launch always shows the window, even if it was closed when Daedalus last quit.
             if !args.contains(where: { ["--run", "--overlay", "--demo", "--hear", "--settings"].contains($0) }) { AppModel.shared.showHome() }
         }
         if let start {   // startup benchmark hook: time from exec to a ready UI
@@ -253,14 +253,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let m = NSMenu()
-        m.addItem(withTitle: "Open Altitude", action: #selector(openOverlay), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Open Daedalus", action: #selector(openOverlay), keyEquivalent: "").target = self
         m.addItem(withTitle: "Send Feedback", action: #selector(feedback), keyEquivalent: "").target = self
         return m
     }
 
     private var hidOthers = false
 
-    /// System Settings quits apps after a Screen Recording change; Altitude comes straight back instead of staying closed.
+    /// System Settings quits apps after a Screen Recording change; Daedalus comes straight back instead of staying closed.
     /// Quits from you (menu, Dock, ⌘Q) or a logout are left alone.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let settingsApps = ["com.apple.systempreferences", "com.apple.Settings"] + [ProcessInfo.processInfo.environment["ALTITUDE_RELAUNCH_SENDER"]].compactMap { $0 }

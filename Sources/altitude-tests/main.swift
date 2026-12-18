@@ -554,8 +554,8 @@ do {
     for t in ["Daedalus", "Daedalus.", "Hey Daedalus.", "Heydaedalus.", "Daydaedalus", "Ddalus", "DeeDilus", "Dee-da-lus", "Day da lus.", "\"Daedalus\"", "Wake up, Daedalus.", "Daedalus, wake up."] { check(WakeWord.called(t) == "", "wake: \(t) (\(WakeWord.called(t) ?? "nil"))") }
     check(WakeWord.called("Daedalus, pause the music.") == "pause the music." && WakeWord.called("Hey Daedalus open Zen") == "open Zen", "wake: with a request")
     for t in ["", "That was a good day.", "Dallas is nice.", "The deadline is today.", "Dad loves us.", "Did Alice call?", "Day to day sales.", "I read about the myth of Daedalus yesterday and it was great.", "Details.", "It's a dead lead.", "Doodles."] { check(WakeWord.called(t) == nil, "wake: not for \(t) (\(WakeWord.called(t) ?? ""))") }
-    for t in ["You are dismissed.", "You're dismissed", "Okay, you are dismissed.", "Daedalus, you are dismissed.", "You are dismissed, Daedalus.", "Go to sleep."] { check(WakeWord.isDismissal(t), "dismiss: \(t)") }
-    for t in ["The case was dismissed.", "Dismiss the popup.", "When are you dismissed from class?", "Let my Mac go to sleep.", ""] { check(!WakeWord.isDismissal(t), "dismiss: not for \(t)") }
+    for t in ["Dismissed.", "dismissed", "Daedalus, dismissed.", "Dismissed, Daedalus.", "You’re dismissed.", "Your dismissed.", "Okay, dismissed.", "Thank you, you're dismissed.", "You are dismissed.", "You're dismissed", "Okay, you are dismissed.", "Daedalus, you are dismissed.", "You are dismissed, Daedalus.", "Go to sleep."] { check(WakeWord.isDismissal(t), "dismiss: \(t)") }
+    for t in ["The case was dismissed.", "Dismiss the popup.", "Dismiss.", "She dismissed it.", "Class dismissed early today", "Search for dismissed lawsuits", "When are you dismissed from class?", "Let my Mac go to sleep.", ""] { check(!WakeWord.isDismissal(t), "dismiss: not for \(t)") }
 }
 
 // Deciding whether a turn is you. Scores from a real session: you over music 0.22-0.39, "open Spotify" 0.45, the Mac's own sound under 0.2.

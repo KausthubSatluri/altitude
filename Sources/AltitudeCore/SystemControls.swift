@@ -169,7 +169,7 @@ public final class SystemControls: @unchecked Sendable {
             let f = "/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth"
             guard let get = Self.symbol(f, "IOBluetoothPreferenceGetControllerPowerState", (@convention(c) () -> Int32).self),
                   let set = Self.symbol(f, "IOBluetoothPreferenceSetControllerPowerState", (@convention(c) (Int32) -> Int32).self) else { return nil }
-            guard let state = await Self.patiently(4, { get() }) else { return "macOS is asking whether Altitude may use Bluetooth. Press Allow, then ask me again." }
+            guard let state = await Self.patiently(4, { get() }) else { return "macOS is asking whether Daedalus may use Bluetooth. Press Allow, then ask me again." }
             let on = want ?? (state == 0)
             if (state != 0) != on {
                 _ = set(on ? 1 : 0)
@@ -277,7 +277,7 @@ public final class SystemControls: @unchecked Sendable {
 
     private func stayAwake(_ s: Int?) -> String {
         letSleep()
-        let ok = IOPMAssertionCreateWithDescription(kIOPMAssertPreventUserIdleDisplaySleep as CFString, "Altitude: keep awake" as CFString, nil, nil, nil,
+        let ok = IOPMAssertionCreateWithDescription(kIOPMAssertPreventUserIdleDisplaySleep as CFString, "Daedalus: keep awake" as CFString, nil, nil, nil,
                                                     s.map(Double.init) ?? 0, s == nil ? nil : kIOPMAssertionTimeoutActionRelease as CFString, &assertion) == kIOReturnSuccess
         return ok ? "I'll keep your Mac awake" + (s.map { " for \(SystemCommand.duration($0))." } ?? " until you tell me to let it sleep.") : "I couldn't keep the Mac awake."
     }
@@ -311,7 +311,7 @@ public final class SystemControls: @unchecked Sendable {
                 var err: NSDictionary?
                 let r = NSAppleScript(source: "tell application \"\(name)\" to if player state is playing then return (name of current track) & \" by \" & (artist of current track)")?.executeAndReturnError(&err)
                 return r?.stringValue ?? ""
-                }) else { return "macOS is asking whether Altitude may look at \(name). Press OK, then ask me again." }
+                }) else { return "macOS is asking whether Daedalus may look at \(name). Press OK, then ask me again." }
                 if !said.isEmpty { return "This is \(said)." }
             }
             return nil   // a browser: the model reads it off the screen

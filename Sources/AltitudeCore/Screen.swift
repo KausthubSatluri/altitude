@@ -146,7 +146,7 @@ public enum Screen {
 
     /// Short text context that is far cheaper than pixels: front app and its window titles.
     public static func focusSummary() -> String {
-        // Altitude's own panel isn't the app you're working in: name the app whose window is on top instead.
+        // Daedalus's own panel isn't the app you're working in: name the app whose window is on top instead.
         let app = InputDriver.appInFront()
         let name = app?.localizedName ?? "unknown"
         let pid = app?.processIdentifier ?? 0

@@ -38,8 +38,8 @@ final class OverlayController: NSObject, NSWindowDelegate {
         p.hidesOnDeactivate = false
         p.becomesKeyOnlyIfNeeded = true
         p.delegate = self
-        p.title = "Altitude"
-        p.setAccessibilityLabel("Altitude overlay")
+        p.title = "Daedalus"
+        p.setAccessibilityLabel("Daedalus overlay")
         panel = p
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.handleKey(e) ?? e }
         // Works only with Accessibility; lets Esc-Esc stop a task while another app has focus.
@@ -181,7 +181,7 @@ struct OverlayView: View {
                         .overlay(Circle().strokeBorder(Palette.hairline))
                 }
                 .buttonStyle(.plain).offset(x: -6, y: -2).transition(.opacity)
-                .accessibilityLabel("Minimize Altitude")
+                .accessibilityLabel("Minimize Daedalus")
             }
         }
     }
@@ -195,7 +195,7 @@ struct OverlayView: View {
             Group {
                 if typing {
                     // While a task runs, its title stands in for the placeholder: you see it and can still type to steer.
-                    TextField("", text: $draft, prompt: model.working ? Text(pillText).foregroundStyle(Palette.text) : Text("What should Altitude do?").foregroundStyle(Palette.muted))
+                    TextField("", text: $draft, prompt: model.working ? Text(pillText).foregroundStyle(Palette.text) : Text("What should Daedalus do?").foregroundStyle(Palette.muted))
                         .textFieldStyle(.plain)
                         .focused($fieldFocused)
                         .onSubmit { model.send(draft); draft = "" }
@@ -276,7 +276,7 @@ struct StopButton: View {
     }
 }
 
-/// The orb: the Altitude mark in a circle. Dimmed while idle, full when you speak or it works;
+/// The orb: the Daedalus mark in a circle. Dimmed while idle, full when you speak or it works;
 /// it swells with your voice and breathes while a task runs.
 struct Orb: View {
     var active: Bool
@@ -296,7 +296,7 @@ struct Orb: View {
             .animation(Motion.menu, value: active)
             .frame(width: 40, height: 40)
             .contentShape(Circle())
-            .accessibilityLabel(working ? "Altitude is working" : "Altitude")
+            .accessibilityLabel(working ? "Daedalus is working" : "Daedalus")
     }
 }
 
@@ -344,7 +344,7 @@ struct ConfirmCard: View {
     }
 }
 
-/// Replies on screen: dark capsules, newest last; a small dot trails the newest while Altitude is still working.
+/// Replies on screen: dark capsules, newest last; a small dot trails the newest while Daedalus is still working.
 /// Color, background and size follow the `style` action ("write that in red", "make it way bigger").
 struct Replies: View {
     @EnvironmentObject var model: AppModel

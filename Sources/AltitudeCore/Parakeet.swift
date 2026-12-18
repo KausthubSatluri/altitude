@@ -5,7 +5,7 @@ import Foundation
 
 /// Local SkyDive: Parakeet is fast to load and very accurate for English. A few-second command decodes in a
 /// fraction of the time Whisper Turbo needs, so it is cheap enough to also drive the live transcript.
-/// Runs through the sherpa-onnx runtime Altitude already ships for Kokoro: no new dependency.
+/// Runs through the sherpa-onnx runtime Daedalus already ships for Kokoro: no new dependency.
 public final class Parakeet: @unchecked Sendable {
     private let recognizer: OpaquePointer
     private let lock = NSLock()

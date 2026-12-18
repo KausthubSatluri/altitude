@@ -16,7 +16,7 @@ public final class Whisper: @unchecked Sendable {
         cp.use_gpu = gpu
         cp.flash_attn = true
         guard let c = whisper_init_from_file_with_params(model.path, cp) else {
-            throw ProviderError(message: "the speech model \(model.lastPathComponent) is missing or damaged. Reinstall Altitude, or put it in \(Paths.models.path)")
+            throw ProviderError(message: "the speech model \(model.lastPathComponent) is missing or damaged. Reinstall Daedalus, or put it in \(Paths.models.path)")
         }
         ctx = c
     }
@@ -74,7 +74,7 @@ public final class Whisper: @unchecked Sendable {
         return ["you", "thank you.", "thanks for watching!", "."].contains(t.lowercased()) ? "" : t
     }
 
-    /// A model you downloaded wins; otherwise the base.en model bundled in Altitude.app.
+    /// A model you downloaded wins; otherwise the base.en model bundled in Daedalus.app.
     public static func modelURL(_ name: String) -> URL {
         let local = Paths.models.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: local.path) { return local }
@@ -82,7 +82,7 @@ public final class Whisper: @unchecked Sendable {
     }
 }
 
-/// The Whisper models Altitude offers (whisper.cpp ggml files, downloaded on demand from Hugging Face).
+/// The Whisper models Daedalus offers (whisper.cpp ggml files, downloaded on demand from Hugging Face).
 public struct WhisperModel: Identifiable, Hashable, Sendable {
     public let id: String          // file name
     public let name: String
@@ -244,10 +244,10 @@ public final class Listener: @unchecked Sendable {
     public func start() throws {
         guard !running else { return }
         // Without an input device the tap below raises an Objective-C exception, which Swift can't catch.
-        guard AVCaptureDevice.default(for: .audio) != nil else { throw ProviderError(message: "no microphone found. Connect one, or click Altitude to type") }
+        guard AVCaptureDevice.default(for: .audio) != nil else { throw ProviderError(message: "no microphone found. Connect one, or click Daedalus to type") }
         let input = engine.inputNode
         let fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw ProviderError(message: "the microphone isn't available. Click Altitude to type") }
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw ProviderError(message: "the microphone isn't available. Click Daedalus to type") }
         converter = AVAudioConverter(from: fmt, to: target)
         input.installTap(onBus: 0, bufferSize: 1600, format: fmt) { [weak self] buf, when in self?.ingest(buf, when) }
         engine.prepare()
@@ -495,7 +495,7 @@ public final class Kokoro: @unchecked Sendable {
         try FileManager.default.moveItem(at: staging, to: defaultDir)
     }
 
-    /// English voices in the installed voice pack, by speaker id. v1.0 (current download) has 28; v1.1 (Altitude 1.0) has 3.
+    /// English voices in the installed voice pack, by speaker id. v1.0 (current download) has 28; v1.1 (Daedalus 1.0) has 3.
     public static func englishVoices(dir: URL = defaultDir) -> [(id: Int32, name: String)] {
         let size = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("voices.bin").path)[.size] as? Int) ?? 0
         if size / (510 * 256 * 4) == 103 { return [(0, "Maple"), (1, "Sol"), (2, "Vale (British)")] }

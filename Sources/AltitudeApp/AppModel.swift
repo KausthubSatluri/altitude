@@ -208,7 +208,7 @@ final class AppModel: ObservableObject {
         log("reply(\(text))")
         withAnimation(Motion.menu) { replies = Array((replies + [text]).suffix(3)) }
         replyHide?.cancel()
-        // Lingers while Altitude works; fades a few seconds after the last reply once it's idle.
+        // Lingers while Daedalus works; fades a few seconds after the last reply once it's idle.
         let w = DispatchWorkItem { [weak self] in
             guard let self else { return }
             if self.working { self.show(reply: nil) } else { withAnimation(Motion.menu) { self.replies = [] } }

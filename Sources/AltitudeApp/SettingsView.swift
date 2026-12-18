@@ -20,15 +20,15 @@ struct GeneralSettings: View {
     @State private var editing = false
     var body: some View {
         Form {
-            Section("Altitude") {
-                LabeledContent("Open Altitude") { ShortcutRecorder() }
+            Section("Daedalus") {
+                LabeledContent("Open Daedalus") { ShortcutRecorder() }
                 LabeledContent("Custom instructions") {
                     Button("Edit…") { editing = true }
                 }
                 Picker("Model speed", selection: $model.settings.modelSpeed) {
                     Text("Default").tag(ModelSpeed.default); Text("Fastest").tag(ModelSpeed.fastest)
                 }
-                Text("Applies next time you stop Altitude. Fastest uses the fast provider and shorter replies.").font(.caption).foregroundStyle(.secondary)
+                Text("Applies next time you stop Daedalus. Fastest uses the fast provider and shorter replies.").font(.caption).foregroundStyle(.secondary)
                 Picker("Mouse speed", selection: $model.settings.actionSpeed) {
                     Text("Deliberate").tag(ActionSpeed.deliberate); Text("Balanced").tag(ActionSpeed.balanced); Text("Fast").tag(ActionSpeed.fast)
                 }
@@ -36,13 +36,13 @@ struct GeneralSettings: View {
                     Text("Only when helpful").tag(DrawMode.helpful); Text("Off").tag(DrawMode.off)
                 }
                 Text("Arrows, circles, labels and checklists, for “where is…” and “show me how” requests.").font(.caption).foregroundStyle(.secondary)
-                Toggle("Listen when Altitude opens (click it to type instead)", isOn: $model.settings.autoListen)
-                Toggle("Keep focus in Altitude (type while it controls your apps)", isOn: $model.settings.keepFocus)
+                Toggle("Listen when Daedalus opens (click it to type instead)", isOn: $model.settings.autoListen)
+                Toggle("Keep focus in Daedalus (type while it controls your apps)", isOn: $model.settings.keepFocus)
             }
             Section {
                 Toggle("Remember preferences you mention", isOn: $model.settings.useMemory)
                 if model.settings.memory.isEmpty {
-                    Text("Nothing yet. When you say something like “use Apple Mail for email”, Altitude keeps it here.")
+                    Text("Nothing yet. When you say something like “use Apple Mail for email”, Daedalus keeps it here.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(Array(model.settings.memory.enumerated()), id: \.offset) { i, m in
@@ -70,7 +70,7 @@ struct InstructionsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Custom instructions").font(.headline)
-            Text("Tell Altitude how you like to work, e.g. “Use Apple Mail for email.”").font(.caption).foregroundStyle(.secondary)
+            Text("Tell Daedalus how you like to work, e.g. “Use Apple Mail for email.”").font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $draft).font(.body).frame(height: 160).scrollContentBackground(.hidden)
                 .padding(6).background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
             HStack { Spacer(); Button("Cancel", action: done); Button("Save") { text = draft; done() }.buttonStyle(.borderedProminent) }
@@ -172,7 +172,7 @@ struct VoiceSettings: View {
             } header: {
                 Text("Speech engine (all run on this Mac)")
             } footer: {
-                Text("Parakeet: most accurate and fast. Apple live speech: transcribes while you talk (macOS 26). Whisper: the models below. Altitude keeps a small Whisper model as a backup.")
+                Text("Parakeet: most accurate and fast. Apple live speech: transcribes while you talk (macOS 26). Whisper: the models below. Daedalus keeps a small Whisper model as a backup.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -185,12 +185,12 @@ struct VoiceSettings: View {
             } header: {
                 Text("Speech recognition (Whisper, runs on this Mac)")
             } footer: {
-                Text("Recommended for this Mac (\(WhisperModel.chip), \(WhisperModel.ramGB) GB). What you say appears under Altitude as you talk.")
+                Text("Recommended for this Mac (\(WhisperModel.chip), \(WhisperModel.ramGB) GB). What you say appears under Daedalus as you talk.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 Toggle("Wake up when I say \u{201C}Daedalus\u{201D}", isOn: $model.settings.wakeByName)
-                    .help("While closed, a small listener waits for the name; nothing else is kept or sent. Say \u{201C}You are dismissed\u{201D} to close.")
+                    .help("While closed, a small listener waits for the name; nothing else is kept or sent. Say \u{201C}Dismissed\u{201D} to close.")
                 Toggle("Remove this Mac's own sound from the microphone", isOn: $model.settings.removeMacSound)
                 Toggle("Only listen to my voice", isOn: $model.settings.onlyMyVoice)
                 if let p = model.downloads["voiceprint"] {
@@ -214,8 +214,8 @@ struct VoiceSettings: View {
                 Text("Only my voice")
             } footer: {
                 Text(model.hasVoiceProfile
-                     ? "Altitude ignores speech that isn't you: videos, music, a TV, other people. If it starts ignoring you, lower Strictness or set up your voice again."
-                     : "Read three short sentences so Altitude learns your voice. Then it ignores videos, music and other people. Your voice stays on this Mac (\(VoicePrint.megabytes) MB download).")
+                     ? "Daedalus ignores speech that isn't you: videos, music, a TV, other people. If it starts ignoring you, lower Strictness or set up your voice again."
+                     : "Read three short sentences so Daedalus learns your voice. Then it ignores videos, music and other people. Your voice stays on this Mac (\(VoicePrint.megabytes) MB download).")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Spoken replies (Kokoro, runs on this Mac)") {
@@ -232,7 +232,7 @@ struct VoiceSettings: View {
                         Button("Get all 28 voices (130 MB)") { model.downloadVoice() }
                     }
                     Slider(value: $model.settings.ttsSpeed, in: 0.8...1.6) { Text("Speed") }
-                    Button("Preview") { model.speaker.say("Hi, I'm Altitude. I found three flights under four hundred dollars.") }
+                    Button("Preview") { model.speaker.say("Hi, I'm Daedalus. I found three flights under four hundred dollars.") }
                 } else {
                     Button("Download voice (130 MB)") { model.downloadVoice() }
                     Text("Replies are shown on screen until the voice is downloaded. Nothing you hear is sent anywhere.")
