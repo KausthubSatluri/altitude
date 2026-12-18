@@ -68,6 +68,13 @@ public enum QuickCommand: Equatable, Sendable {
     }
 
     /// "Stop", "wait, stop": end the running task at once.
+    /// Plain commands that are safe to accept from a voice Altitude is only fairly sure about.
+    public static func isKnown(_ text: String) -> Bool {
+        if isStop(text) || parseAll(text) != nil { return true }
+        let words = normalize(text).split(separator: " ")
+        return words.count <= 5 && ["pause", "play", "resume", "stop", "mute", "unmute", "skip", "next"].contains(words.first.map(String.init) ?? "")
+    }
+
     public static func isStop(_ text: String) -> Bool {
         let t = normalize(text)
         return ["stop", "stop it", "stop that", "stop scrolling", "stop stop", "cancel", "never mind", "nevermind", "hold on", "pause", "halt", "enough"].contains(t)

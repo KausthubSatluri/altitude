@@ -109,7 +109,7 @@ final class AppModel: ObservableObject {
         guard Double(audio.count) / 16000 >= 1.5, vp.embed(audio) != nil else { show(reply: "That was too short. Read the whole sentence."); return }
         setupClips.append(audio)
         if setupClips.count < VoicePrint.setupSentences.count { voiceSetup = setupClips.count; return }
-        let embeddings = setupClips.compactMap { vp.embed($0) }
+        let embeddings = setupClips.compactMap { vp.embed(VoicePrint.voiced($0)) }
         guard let p = VoicePrint.profile(from: embeddings) else { cancelVoiceSetup(); return }
         let spread = embeddings.map { VoicePrint.similarity($0, p) }
         log("voice: voice set up; sentence matches " + spread.map { String(format: "%.2f", $0) }.joined(separator: " "))
@@ -300,6 +300,7 @@ final class AppModel: ObservableObject {
                     l.profile = VoicePrint.loadProfile()
                     l.voice = self.settings.onlyMyVoice && self.voiceSetup == nil ? self.voicePrint : nil
                     l.onIgnored = { sim in Task { @MainActor in self.log(String(format: "voice: ignored audio that isn't your voice (match %.2f)", sim)) } }
+                    l.onJudged = { sim, share in Task { @MainActor in self.log(String(format: "voice: match %.2f", sim) + (share.map { String(format: ", room share %.2f", $0) } ?? "")) } }
                     l.onText = { t in Task { @MainActor in self.hear(t, final: true); self.send(t) } }
                     l.onPartial = { t in Task { @MainActor in self.hear(t, final: false) } }
                     l.onLevel = { v in Task { @MainActor in self.speakingLevel = v } }

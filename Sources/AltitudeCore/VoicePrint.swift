@@ -53,6 +53,27 @@ public final class VoicePrint: @unchecked Sendable {
         return Self.normalized(Array(UnsafeBufferPointer(start: v, count: dim)))
     }
 
+    /// Only the parts with voice in them: pauses make a short command look less like you.
+    public static func voiced(_ s: [Float]) -> [Float] {
+        let f = 320   // 20 ms
+        let e = stride(from: 0, to: s.count - f + 1, by: f).map { i in s[i..<(i + f)].reduce(0) { $0 + $1 * $1 } / Float(f) }
+        guard let top = e.sorted().dropLast(e.count / 20).last else { return s }
+        let cut = max(top * 0.003, 0.003 * 0.003)   // 25 dB under the loud parts
+        var out: [Float] = []; out.reserveCapacity(s.count)
+        for i in e.indices where e[max(0, i - 3)...min(e.count - 1, i + 3)].contains(where: { $0 > cut }) { out += s[(i * f)..<((i + 1) * f)] }
+        return out
+    }
+
+    /// What to do with a finished turn. `share`: how much of it came from the room rather than the Mac (nil: unknown or
+    /// nothing playing). `known`: the words are a plain command Altitude knows, like "stop" or "open Spotify".
+    public static func accepts(_ sim: Float, share: Float?, known: Bool) -> Bool {
+        if sim >= threshold - 0.08 { return true }                       // a whole turn is judged a little more gently
+        if let share, share > 0.15, sim >= threshold - 0.26 { return true }   // not the Mac, and not clearly someone else
+        return known && sim >= threshold - 0.18
+    }
+    /// Below this it's clearly not you, whatever the circumstances.
+    public static var reject: Float { max(0.1, threshold - 0.26) }
+
     public static func normalized(_ v: [Float]) -> [Float] {
         let n = sqrt(v.reduce(0) { $0 + $1 * $1 })
         return n > 0 ? v.map { $0 / n } : v

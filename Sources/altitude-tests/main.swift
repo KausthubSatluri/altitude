@@ -184,6 +184,28 @@ func echoTest() throws {
     try writeWAV(out, rate: 16000, to: a[3])
 }
 
+/// `altitude-tests scene <mic.wav> <ref.wav> <enroll dir>`: the whole path, faster than real time: the Mac plays ref while the
+/// mic hears mic; prints each judged turn. ref "-": nothing playing.
+func sceneTest() throws {
+    let a = CommandLine.arguments, vp = try VoicePrint()
+    VoicePrint.threshold = 0.46
+    let l = Listener(whisper: try Whisper(model: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ALTITUDE_WHISPER"]!)))
+    l.parakeet = try Parakeet(); l.voice = vp
+    l.profile = VoicePrint.profile(from: try FileManager.default.contentsOfDirectory(atPath: a[4]).filter { $0.hasPrefix("enroll") }.sorted().compactMap { vp.embed(VoicePrint.voiced(try readWAV(a[4] + "/" + $0))) })
+    l.onJudged = { print(String(format: "  match %.2f", $0) + ($1.map { String(format: " share %.2f", $0) } ?? "")) }
+    l.onIgnored = { print(String(format: "  ignored %.2f", $0)) }
+    l.onText = { print("  TURN: " + $0) }
+    let mic = try readWAV(a[2]), ref = a[3] == "-" ? [] : try readWAV(a[3])
+    if !ref.isEmpty { l.removeEcho(true) }
+    for i in stride(from: 0, to: mic.count - 1600, by: 1600) {
+        let t = 50 + Double(i) / 16000
+        if i + 1600 <= ref.count { l.playing(Array(ref[i..<(i + 1600)]), at: t) }
+        l.feed(Array(mic[i..<(i + 1600)]), at: t)
+        l.drain(); Thread.sleep(forTimeInterval: 0.02)   // room for drafts
+    }
+    Thread.sleep(forTimeInterval: 0.5)
+}
+if CommandLine.arguments.dropFirst().first == "scene", CommandLine.arguments.count >= 5 { try sceneTest(); exit(0) }
 if CommandLine.arguments.dropFirst().first == "echo", CommandLine.arguments.count >= 4 { try echoTest(); exit(0) }
 
 var failures = 0, passed = 0
@@ -468,6 +490,18 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
         let p = seen.lock.withLock { seen.prompts }
         check(p.count == 2 && p[1].contains("check my email from") && p[1].contains("UT Austin admissions"), "a request cut by a pause reaches the model whole (\(p.last ?? ""))")
     }
+}
+
+// Deciding whether a turn is you. Scores from a real session: you over music 0.22-0.39, "open Spotify" 0.45, the Mac's own sound under 0.2.
+do {
+    let old = VoicePrint.threshold; VoicePrint.threshold = 0.46; defer { VoicePrint.threshold = old }
+    check(VoicePrint.accepts(0.45, share: nil, known: false), "voice: just under the line still counts")
+    check(VoicePrint.accepts(0.22, share: 0.5, known: false), "voice: you talking over the Mac's sound")
+    check(!VoicePrint.accepts(0.19, share: 0.01, known: true) && !VoicePrint.accepts(0.17, share: 0.5, known: true), "voice: the Mac's own sound is ignored")
+    check(!VoicePrint.accepts(0.31, share: nil, known: false) && VoicePrint.accepts(0.31, share: nil, known: true), "voice: unsure only passes for plain commands")
+    check(QuickCommand.isKnown("Pause the music.") && QuickCommand.isKnown("Stop.") && QuickCommand.isKnown("Open Spotify.") && !QuickCommand.isKnown("It's a very basic problem.") && !QuickCommand.isKnown(""), "voice: plain commands")
+    let loud = (0..<16000).map { 0.1 * sin(Float($0) * 0.3) }, quiet = [Float](repeating: 0, count: 16000)
+    check((15000...18000).contains(VoicePrint.voiced(quiet + loud + quiet).count), "voice: pauses are cut out")
 }
 
 // Echo removal: noise played by the Mac reaches the mic late, quieter and smeared; a voice (tone) on top must survive.

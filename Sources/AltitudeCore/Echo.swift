@@ -24,8 +24,9 @@ public final class EchoCanceller {
     private var overlap = [Float](repeating: 0, count: block)
     private let window: [Float]
     /// How much of the estimated echo is assumed to be left over after subtraction (power), and the lowest gain.
-    public var leak: Float = 0.12
-    public var floor: Float = 0.06
+    /// Gentle on purpose: suppressing harder also distorts your voice, which then matches you less and is misheard.
+    public var leak: Float = 0.03
+    public var floor: Float = 0.2
 
     /// `tail`: seconds of echo modelled, delay included.
     public init(tail: Double = 0.24) {
@@ -194,7 +195,20 @@ public final class EchoRemover {
     private var at: Double?
     private var canceller = EchoCanceller()
 
+    private var rawE: [Float] = [], cleanE: [Float] = []   // energy per block, before and after, last ~30 s
+    private var heardBlocks = 0
+
     public init() {}
+
+    /// Once the Mac's sound has been learned: how much of the last `n` samples' sound is left after removing it (0–1,
+    /// loud moments only). Near 0: it was the Mac. High: someone in the room is talking over it. nil: can't tell.
+    public func roomShare(last n: Int) -> Float? {
+        guard heardBlocks > 190 else { return nil }   // ~3 s of sound to learn from
+        let k = max(1, n / EchoCanceller.block)
+        var raw: Float = 0, clean: Float = 0
+        for (r, c) in zip(rawE.suffix(k), cleanE.suffix(k)) where c > 0.01 * 0.01 { raw += r; clean += c }
+        return raw > 0 ? min(1, clean / raw) : 0
+    }
 
     public func playing(_ s: [Float], at t: Double) { ref.append(s, at: t) }
 
@@ -221,6 +235,10 @@ public final class EchoRemover {
             let c = canceller.process(mic: m, ref: r!)
             if c.allSatisfy({ $0.isFinite }) { out += c } else { out += m; canceller = EchoCanceller() }   // never lose the mic
             at = now + step
+            func energy(_ x: [Float]) -> Float { x.reduce(0) { $0 + $1 * $1 } / Float(n) }
+            if energy(r!) > 1e-7 { heardBlocks += 1 }
+            rawE.append(energy(m)); cleanE.append(energy(Array(out.suffix(n))))
+            if rawE.count > 4000 { rawE.removeFirst(2000); cleanE.removeFirst(2000) }
         }
         return out
     }

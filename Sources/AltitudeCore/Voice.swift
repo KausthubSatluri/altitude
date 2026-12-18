@@ -224,7 +224,10 @@ public final class Listener: @unchecked Sendable {
     public var onEnroll: (@Sendable ([Float]) -> Void)?
     /// A turn dropped because it wasn't your voice (similarity), for the log.
     public var onIgnored: (@Sendable (Float) -> Void)?
+    /// Every finished turn's match, and how much of it came from the room (while the Mac plays something), for the log.
+    public var onJudged: (@Sendable (Float, Float?) -> Void)?
     private var heardYou = false
+    private var misses = 0
     private var checkedAt = 0
     static let window = 24000   // 1.5 s of audio per in-turn voice check
     static let hop = 12000      // checked every 0.75 s
@@ -260,6 +263,10 @@ public final class Listener: @unchecked Sendable {
     /// Audio from somewhere other than the microphone (16 kHz mono), through the same voice detection and transcription.
     public func feed(_ samples: [Float]) { queue.async { self.process(samples) } }
 
+    /// A microphone recording with its clock time, with whatever `playing` was given removed (tests).
+    public func feed(_ samples: [Float], at t: Double) { queue.async { self.process(self.echoOn ? self.echo.clean(samples, at: t) : samples) } }
+    public func drain() { queue.sync {} }
+
     public func setMuted(_ m: Bool) { muted = m; if m { queue.async { self.reset() } } }
 
     /// Ends your turn now (the send button or Return) instead of waiting for the pause.
@@ -268,7 +275,7 @@ public final class Listener: @unchecked Sendable {
     /// Throws away what you've said this turn (Esc): nothing is sent.
     public func discard() { queue.async { if self.speaking { self.reset(); self.onSpeaking?(false) } } }
 
-    private func reset() { segment = []; heardYou = false; checkedAt = 0; speaking = false; quietSamples = 0; partialAt = 0; lastDraft = ""; utterance += 1; live?.cancel() }
+    private func reset() { segment = []; heardYou = false; misses = 0; checkedAt = 0; speaking = false; quietSamples = 0; partialAt = 0; lastDraft = ""; utterance += 1; live?.cancel() }
 
     fileprivate func dropNotYou(_ sim: Float, keep: [Float]) {
         reset(); onSpeaking?(false); onIgnored?(sim)
@@ -278,10 +285,15 @@ public final class Listener: @unchecked Sendable {
     fileprivate func endTurn() {
         let audio = segment
         if let enroll = onEnroll { reset(); onSpeaking?(false); live?.cancel(); if audio.count > 16000 { enroll(audio) }; return }
-        // The whole turn is checked too: a single 1.5 s piece of a video can pass by chance.
-        if let vp = voice, let p = profile, Double(audio.count) / 16000 >= VoicePrint.minSeconds, let e = vp.embed(audio) {
-            let sim = VoicePrint.similarity(e, p)
-            if sim < VoicePrint.threshold { reset(); onSpeaking?(false); onIgnored?(sim); return }
+        // The whole turn is judged at once: far more reliable than any single 1.5 s piece.
+        var unsure: Float?
+        if let vp = voice, let p = profile, Double(audio.count) / 16000 >= VoicePrint.minSeconds, let e = vp.embed(VoicePrint.voiced(audio)) {
+            let sim = VoicePrint.similarity(e, p), share = echoOn ? echo.roomShare(last: audio.count) : nil
+            onJudged?(sim, share)
+            if !VoicePrint.accepts(sim, share: share, known: false) {
+                guard VoicePrint.accepts(sim, share: share, known: true) else { reset(); onSpeaking?(false); onIgnored?(sim); return }
+                unsure = sim   // only if the words turn out to be a plain command
+            }
         }
         // Apple's recognizer has been transcribing all along: collecting its text takes ~0.1 s.
         var text = live?.finish(timeout: 1.5) ?? ""
@@ -289,6 +301,7 @@ public final class Listener: @unchecked Sendable {
         onSpeaking?(false)
         guard audio.count > 16000 * 3 / 10 else { return }
         if text.isEmpty { text = parakeet?.transcribe(audio) ?? whisper.transcribe(audio) }   // no live recognizer, or it heard nothing
+        if let unsure, !QuickCommand.isKnown(text) { onIgnored?(unsure); return }
         if !text.isEmpty { onText?(text) }
     }
 
@@ -332,7 +345,7 @@ public final class Listener: @unchecked Sendable {
         if rms > threshold {
             if !speaking {
                 speaking = true; onSpeaking?(true)
-                live?.begin(); live?.append(segment)   // segment holds the ~0.25 s pre-roll
+                live?.begin(); live?.append(segment)   // segment holds the ~0.5 s pre-roll
             }
             quietSamples = 0
         } else {
@@ -361,25 +374,32 @@ public final class Listener: @unchecked Sendable {
                 }
             }
         } else {
-            // Keep ~0.25 s of pre-roll so the first syllable isn't clipped.
-            segment = Array((segment + samples).suffix(4000))
+            // Keep ~0.5 s of pre-roll so the first syllable isn't clipped.
+            segment = Array((segment + samples).suffix(8000))
         }
     }
 }
 
 extension Listener {
-    /// Checks the latest 1.5 s of a turn against your voice. Sound that isn't you never ends on its own (a video keeps
-    /// playing), so: not you yet → drop it and keep listening; you, then not you → your turn is over. True if it acted.
+    /// Checks the latest 1.5 s of a turn against your voice, only to end what would never end on its own (a video keeps
+    /// playing): clearly not you → drop it; you, then clearly not you → your turn is over. Anything in between is
+    /// left for the check of the whole turn, so a sentence is never cut in two by one weak moment. True if it acted.
     fileprivate func checkVoice() -> Bool {
         guard onEnroll == nil, let vp = voice, let p = profile, segment.count >= Self.window, segment.count - checkedAt >= Self.hop else { return false }
         checkedAt = segment.count
-        guard let e = vp.embed(Array(segment.suffix(Self.window))) else { return false }
+        let voiced = VoicePrint.voiced(Array(segment.suffix(Self.window)))
+        guard voiced.count >= 12800, let e = vp.embed(voiced) else { return false }   // under 0.8 s of voice says little
         let sim = VoicePrint.similarity(e, p)
-        if sim >= VoicePrint.threshold { heardYou = true; return false }
-        // You stopped and the video carries on: end your turn, without the newest 0.75 s (mostly the video).
-        if heardYou { segment = Array(segment.dropLast(Self.hop)); endTurn(); return true }
-        let tail = Array(segment.suffix(8000))   // keep 0.5 s: you may have just started talking over it
-        dropNotYou(sim, keep: tail)
+        if sim >= VoicePrint.threshold { heardYou = true }
+        if heardYou {
+            misses = sim < VoicePrint.reject ? misses + 1 : 0
+            guard misses >= 2 else { return false }
+            segment = Array(segment.dropLast(Self.hop * 2)); endTurn()   // without the part that wasn't you
+            return true
+        }
+        // Not sure for a long while: a TV or someone else, close enough to keep passing as "maybe".
+        guard sim < VoicePrint.reject || segment.count > 16000 * 8 else { return false }
+        dropNotYou(sim, keep: Array(segment.suffix(8000)))   // keep 0.5 s: you may have just started talking over it
         return true
     }
 }
