@@ -6,8 +6,22 @@ import Foundation
 // MARK: - Speech to text (whisper.cpp, English-only model, in-process, Metal)
 
 public final class Whisper: @unchecked Sendable {
-    private let ctx: OpaquePointer
+    private var ctx: OpaquePointer?   // nil once closed
     private let lock = NSLock()
+
+    // whisper.cpp's Metal cleanup aborts ("quit unexpectedly") if the process exits while a model is loaded, so every
+    // loaded model is closed first. Registered after the first load: exit handlers run newest first.
+    private final class Weak { weak var model: Whisper?; init(_ m: Whisper) { model = m } }
+    nonisolated(unsafe) private static var loaded: [Weak] = []
+    private static let loadedLock = NSLock()
+    private static let closeAtExit: Void = { atexit { Whisper.closeAll() } }()
+    private static func closeAll() { loadedLock.withLock { loaded.compactMap(\.model) }.forEach { $0.close() } }
+
+    /// Frees the model, after any transcription in progress.
+    private func close() {
+        lock.lock(); defer { lock.unlock() }
+        if let c = ctx { whisper_free(c); ctx = nil }
+    }
 
     public init(model: URL, gpu: Bool? = nil) throws {
         let gpu = gpu ?? (ProcessInfo.processInfo.environment["ALTITUDE_STT_GPU"].map { $0 == "1" } ?? WhisperModel.appleSilicon)   // Metal: 3-4x faster than the CPU on every model, same memory
@@ -19,13 +33,16 @@ public final class Whisper: @unchecked Sendable {
             throw ProviderError(message: "the speech model \(model.lastPathComponent) is missing or damaged. Reinstall Daedalus, or put it in \(Paths.models.path)")
         }
         ctx = c
+        _ = Self.closeAtExit
+        Self.loadedLock.withLock { Self.loaded = Self.loaded.filter { $0.model != nil } + [Weak(self)] }
     }
-    deinit { whisper_free(ctx) }
+    deinit { if let ctx { whisper_free(ctx) } }
 
     /// 16 kHz mono float samples in, text out. `draft`: faster and a little less exact, for the live transcript only.
     /// The final text always re-reads the whole utterance with beam search; nothing acts on a draft.
     public func transcribe(_ samples: [Float], draft: Bool = false, prompt: String? = nil) -> String {
         lock.lock(); defer { lock.unlock() }
+        guard let ctx else { return "" }
         // Drafts look at the last 28 s (one Whisper window); the final pass reads everything, window by window.
         let samples = draft ? Array(samples.suffix(16000 * 28)) : samples
         var p = whisper_full_default_params(draft ? WHISPER_SAMPLING_GREEDY : WHISPER_SAMPLING_BEAM_SEARCH)
