@@ -23,6 +23,9 @@ public enum ProviderKind: String, Codable, CaseIterable, Sendable {
     case gemini
     case claudeCode   // the `claude` CLI (Claude Code): uses your Claude login, no API key
     case codex        // the `codex` CLI (OpenAI Codex): uses your ChatGPT login, no API key
+    case antigravity  // the `agy` CLI (Antigravity): uses your Google login, no API key
+
+    public var isCLI: Bool { self == .claudeCode || self == .codex || self == .antigravity }
 }
 
 public struct ProviderConfig: Codable, Hashable, Identifiable, Sendable {
@@ -48,6 +51,7 @@ public struct ProviderConfig: Codable, Hashable, Identifiable, Sendable {
 
     public static let presets: [ProviderConfig] = [
         .init(id: "claude-code", name: "Claude Code CLI", kind: .claudeCode, baseURL: "", model: "haiku"),
+        .init(id: "antigravity", name: "Antigravity CLI", kind: .antigravity, baseURL: "", model: "gemini-4-hydrogen-low"),
         .init(id: "codex", name: "Codex CLI", kind: .codex, baseURL: "", model: ""),
         .init(id: "ollama", name: "Ollama (local)", kind: .openai, baseURL: "http://localhost:11434/v1", model: "qwen3.5:0.8b"),
         .init(id: "lmstudio", name: "LM Studio (local)", kind: .openai, baseURL: "http://localhost:1234/v1", model: "local-model"),

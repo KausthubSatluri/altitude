@@ -1,8 +1,8 @@
 import Foundation
 
-/// Uses a coding-agent CLI as a plain vision model: Claude Code (`claude`) or Codex (`codex`).
+/// Uses a coding-agent CLI as a plain vision model: Claude Code (`claude`), Antigravity (`agy`), or Codex (`codex`).
 /// Each call is one reply with every tool turned off, so the CLI only "thinks"; Daedalus does the clicking.
-/// They use the user's existing CLI login (Claude or ChatGPT plan), so no API key is needed.
+/// They use the user's existing CLI login (Claude, Google, or ChatGPT plan), so no API key is needed.
 public enum CLIModel {
     /// Login-shell PATH, so a GUI app finds CLIs installed by npm, Homebrew, bun, etc.
     static let shellPath: String = {
@@ -18,13 +18,49 @@ public enum CLIModel {
     }()
 
     public static func binary(_ kind: ProviderKind) -> String? {
-        let name = kind == .claudeCode ? "claude" : "codex"
+        let name: String
+        switch kind {
+        case .claudeCode: name = "claude"
+        case .antigravity: name = "agy"
+        default: name = "codex"
+        }
         return shellPath.split(separator: ":").map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     public static func installHint(_ kind: ProviderKind) -> String {
-        kind == .claudeCode ? "Install Claude Code: curl -fsSL https://claude.ai/install.sh | bash, then run `claude` once to sign in."
-                            : "Install Codex: npm i -g @openai/codex (or brew install codex), then run `codex` once to sign in."
+        switch kind {
+        case .claudeCode: return "Install Claude Code: curl -fsSL https://claude.ai/install.sh | bash, then run `claude` once to sign in."
+        case .antigravity: return "Install Antigravity CLI (`agy`), then run `agy login` once to sign in."
+        default: return "Install Codex: npm i -g @openai/codex (or brew install codex), then run `codex` once to sign in."
+        }
+    }
+
+    /// Model slugs from `agy models` (first whitespace-delimited token on each line).
+    public static func antigravityModels() async -> [String] {
+        guard let bin = binary(.antigravity) else { return [] }
+        return await withCheckedContinuation { cont in
+            DispatchQueue.global().async {
+                let p = Process(), out = Pipe()
+                p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["models"]
+                p.currentDirectoryURL = Paths.cache
+                var env = ProcessInfo.processInfo.environment; env["PATH"] = shellPath
+                p.environment = env; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+                guard (try? p.run()) != nil else { cont.resume(returning: []); return }
+                let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: timer)
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit(); timer.cancel()
+                let raw = String(decoding: data, as: UTF8.self)
+                let slugs = raw.components(separatedBy: .newlines).compactMap { line -> String? in
+                    // Spinner progress updates use `\r`; keep only the final segment of each line.
+                    let clean = (line.split(separator: "\r").last.map(String.init) ?? line).trimmingCharacters(in: .whitespaces)
+                    guard let slug = clean.split(whereSeparator: \.isWhitespace).first.map(String.init),
+                          slug.contains("-"), slug.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." || $0 == "_" }) else { return nil }
+                    return slug
+                }
+                cont.resume(returning: slugs)
+            }
+        }
     }
 
     /// Turns the chat into one prompt: earlier turns as text, the newest screenshot attached.
@@ -62,6 +98,7 @@ public enum CLIModel {
 
     static func stream(_ config: ProviderConfig, _ messages: [ChatMessage], onDelta: (String) -> Void) async throws -> (String, Usage) {
         guard let bin = binary(config.kind) else { throw ProviderError(message: installHint(config.kind)) }
+        if config.kind == .antigravity { return try await ACPPool.shared.stream(bin: bin, config: config, messages: messages, onDelta: onDelta) }
         let (system, prompt, jpeg) = flatten(messages)
         let started = Date()
         var usage = Usage(), text = ""
@@ -169,6 +206,182 @@ public enum CLIModel {
         return ""
     }
 
+    /// Antigravity `agy acp` JSON-RPC message parser: extracts text chunks, final usage, errors, or permission requests.
+    public static func acpEvent(_ o: [String: Any], promptID: Int, _ usage: inout Usage, _ text: inout String, _ failure: inout String?) -> (delta: String, done: Bool, permissionID: Any?) {
+        if let method = o["method"] as? String {
+            if method == "session/update", let upd = (o["params"] as? [String: Any])?["update"] as? [String: Any],
+               upd["sessionUpdate"] as? String == "agent_message_chunk",
+               let chunk = (upd["content"] as? [String: Any])?["text"] as? String {
+                text += chunk
+                return (chunk, false, nil)
+            }
+            if method == "session/request_permission", let reqID = o["id"] {
+                return ("", false, reqID)
+            }
+            return ("", false, nil)
+        }
+        guard (o["id"] as? Int) == promptID else { return ("", false, nil) }
+        if let err = o["error"] as? [String: Any] {
+            failure = (err["message"] as? String) ?? "error"
+            return ("", true, nil)
+        }
+        if let res = o["result"] as? [String: Any], let u = res["usage"] as? [String: Any] {
+            usage.input = u["inputTokens"] as? Int ?? usage.input
+            usage.output = u["outputTokens"] as? Int ?? usage.output
+            usage.cached = u["cachedReadTokens"] as? Int ?? usage.cached
+        }
+        return ("", true, nil)
+    }
+
+    /// Keeps one initialized `agy acp` process warm across turns (new session takes ~10 ms vs ~1.6 s cold).
+    /// Each call gets a fresh session so old screenshots never pile up; idle processes exit after 60 s.
+    actor ACPPool {
+        private final class LineReader {
+            var iter: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator
+            init(_ handle: FileHandle) { iter = handle.bytes.lines.makeAsyncIterator() }
+            func next() async throws -> String? { try await iter.next() }
+        }
+        static let shared = ACPPool()
+        private var proc: Process?
+        private var input: FileHandle?
+        private var reader: LineReader?
+        private var nextID = 1
+        private var binPath = ""
+        private var busy = false
+        private var idle: Task<Void, Never>?
+
+        func drain() {
+            idle?.cancel(); idle = nil
+            if let p = proc, p.isRunning { p.terminate() }
+            proc = nil; input = nil; reader = nil; binPath = ""; busy = false
+        }
+
+        private func resetIdle() {
+            idle?.cancel()
+            idle = Task {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                if !Task.isCancelled { self.drain() }
+            }
+        }
+
+        private func writeJSON(_ obj: [String: Any]) throws {
+            guard let input else { throw ProviderError(message: "Antigravity CLI is not running.") }
+            let data = try JSONSerialization.data(withJSONObject: obj)
+            try input.write(contentsOf: data + Data([10]))
+        }
+
+        private func readResponse(for id: Int, using reader: LineReader) async throws -> [String: Any] {
+            while let line = try await reader.next() {
+                guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+                if (o["id"] as? Int) == id { return o }
+            }
+            throw ProviderError(message: "Antigravity CLI closed unexpectedly. Is it signed in? Run `agy login` once in Terminal.")
+        }
+
+        private func ensureReady(bin: String) async throws -> LineReader {
+            if !busy, let p = proc, p.isRunning, binPath == bin, let r = reader { return r }
+            drain()
+            let p = Process(), i = Pipe(), o = Pipe()
+            p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["acp"]
+            p.currentDirectoryURL = Paths.cache
+            var env = ProcessInfo.processInfo.environment; env["PATH"] = shellPath
+            p.environment = env
+            p.standardInput = i; p.standardOutput = o; p.standardError = FileHandle.nullDevice
+            try p.run()
+            let r = LineReader(o.fileHandleForReading)
+            proc = p; input = i.fileHandleForWriting; reader = r
+            binPath = bin; nextID = 1
+            let id = nextID; nextID += 1
+            try writeJSON(["jsonrpc": "2.0", "id": id, "method": "initialize",
+                           "params": ["protocolVersion": 1, "clientCapabilities": [:], "clientInfo": ["name": "daedalus", "version": "1.0"]]])
+            let resp = try await readResponse(for: id, using: r)
+            if let err = (resp["error"] as? [String: Any])?["message"] as? String {
+                drain(); throw ProviderError(message: "Antigravity CLI: \(err)")
+            }
+            return r
+        }
+
+        func stream(bin: String, config: ProviderConfig, messages: [ChatMessage], onDelta: (String) -> Void) async throws -> (String, Usage) {
+            idle?.cancel(); idle = nil
+            let (system, prompt, jpeg) = CLIModel.flatten(messages)
+            let started = Date()
+            let r = try await ensureReady(bin: bin)
+            busy = true
+            let activeProc = proc
+            let watchdog = DispatchWorkItem { if activeProc?.isRunning == true { activeProc?.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + CLIModel.timeout, execute: watchdog)
+            defer { watchdog.cancel() }
+
+            do {
+                return try await withTaskCancellationHandler {
+                    // Fresh session per step (~10 ms on warm process) so earlier screenshots aren't re-billed.
+                    let newID = nextID; nextID += 1
+                    let sysPrompt = system + "\nDo not call any tools, read files, or run commands. Reply with ONE JSON object only."
+                    try writeJSON(["jsonrpc": "2.0", "id": newID, "method": "session/new", "params": [
+                        "cwd": Paths.cache.path, "mcpServers": [],
+                        "_meta": ["antigravity": ["systemPrompt": ["append": sysPrompt]]]
+                    ]])
+                    let sessResp = try await readResponse(for: newID, using: r)
+                    if let err = (sessResp["error"] as? [String: Any])?["message"] as? String {
+                        throw ProviderError(message: "\(config.name): \(err)")
+                    }
+                    guard let sid = (sessResp["result"] as? [String: Any])?["sessionId"] as? String else {
+                        throw ProviderError(message: "\(config.name) did not return a session ID.")
+                    }
+
+                    if !config.model.isEmpty {
+                        let mID = nextID; nextID += 1
+                        try writeJSON(["jsonrpc": "2.0", "id": mID, "method": "session/set_model",
+                                       "params": ["sessionId": sid, "modelId": config.model]])
+                        let mResp = try await readResponse(for: mID, using: r)
+                        if let err = (mResp["error"] as? [String: Any])?["message"] as? String {
+                            throw ProviderError(message: "\(config.name): \(err)")
+                        }
+                    }
+
+                    var blocks: [[String: Any]] = []
+                    if let jpeg { blocks.append(["type": "image", "data": jpeg.base64EncodedString(), "mimeType": "image/jpeg"]) }
+                    blocks.append(["type": "text", "text": prompt])
+                    let pID = nextID; nextID += 1
+                    try writeJSON(["jsonrpc": "2.0", "id": pID, "method": "session/prompt",
+                                   "params": ["sessionId": sid, "prompt": blocks]])
+
+                    var usage = Usage(), text = "", failure: String?
+                    while let line = try await r.next() {
+                        try Task.checkCancellation()
+                        guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+                        let ev = CLIModel.acpEvent(o, promptID: pID, &usage, &text, &failure)
+                        if let reqID = ev.permissionID {
+                            // Never allow tool execution from the planner CLI.
+                            try? writeJSON(["jsonrpc": "2.0", "id": reqID, "result": ["outcome": ["outcome": "cancelled"]]])
+                        }
+                        if !ev.delta.isEmpty {
+                            if usage.firstTokenSeconds == nil { usage.firstTokenSeconds = Date().timeIntervalSince(started) }
+                            onDelta(ev.delta)
+                        }
+                        if ev.done { break }
+                    }
+                    if let failure { throw ProviderError(message: "\(config.name): \(failure.prefix(400))") }
+                    if text.isEmpty && Date().timeIntervalSince(started) >= CLIModel.timeout {
+                        throw ProviderError(message: "\(config.name) didn't answer within \(Int(CLIModel.timeout)) seconds.")
+                    }
+                    if text.isEmpty {
+                        throw ProviderError(message: "\(config.name) gave no answer. Is it signed in? Run `agy login` once in Terminal.")
+                    }
+                    busy = false
+                    resetIdle()
+                    return (text, usage)
+                } onCancel: {
+                    if activeProc?.isRunning == true { activeProc?.terminate() }
+                }
+            } catch {
+                // Any interruption, timeout, or protocol error drops the process so the next step starts clean.
+                drain()
+                throw error
+            }
+        }
+    }
+
     /// A launched CLI waiting for its prompt on stdin.
     final class Spare: @unchecked Sendable {
         let process: Process, input: FileHandle, output: FileHandle, key: String
@@ -217,6 +430,7 @@ public enum CLIModel {
         public func drain() {
             let s: Spare? = lock.withLock { defer { spare = nil }; return spare }
             s?.process.terminate()
+            Task { await ACPPool.shared.drain() }
         }
     }
 }

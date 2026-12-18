@@ -95,16 +95,27 @@ struct ModelsSettings: View {
                     ForEach(model.settings.providers) { p in Text(p.name).tag(p.id) }
                 }
                 .onChange(of: model.settings.activeProvider) { _, _ in key = ""; available = []; test = ""; model.rebuildAgent() }
-                if [.claudeCode, .codex].contains(model.settings.active.kind) {
+                if model.settings.active.kind.isCLI {
                     let kind = model.settings.active.kind
-                    TextField("Model", text: $model.settings.providers[index].model, prompt: Text(kind == .claudeCode ? "haiku, sonnet or opus" : "default"))
+                    let prompt = kind == .claudeCode ? "haiku, sonnet or opus" : kind == .antigravity ? "e.g. gemini-4-neon-low, gemini-4-hydrogen-low" : "default"
+                    TextField("Model", text: $model.settings.providers[index].model, prompt: Text(prompt))
+                    if !available.isEmpty {
+                        Picker("Available", selection: $model.settings.providers[index].model) { ForEach(available, id: \.self) { Text($0).tag($0) } }
+                    }
                     if let bin = CLIModel.binary(kind) {
-                        Text("Uses your signed-in \(kind == .claudeCode ? "Claude" : "ChatGPT") plan through \((bin as NSString).abbreviatingWithTildeInPath). No API key needed; its tools are turned off.")
+                        let plan = kind == .claudeCode ? "Claude" : kind == .antigravity ? "Antigravity (Google)" : "ChatGPT"
+                        Text("Uses your signed-in \(plan) plan through \((bin as NSString).abbreviatingWithTildeInPath). No API key needed; its tools are turned off.")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
                         Text(CLIModel.installHint(kind)).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
                     }
-                    HStack { Button("Test") { Task { await runTest() } }; Text(test).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                    HStack {
+                        if kind == .antigravity {
+                            Button("List models") { Task { available = (try? await ChatClient(model.settings.active).listModels()) ?? []; test = available.isEmpty ? "No models listed" : "" } }
+                        }
+                        Button("Test") { Task { await runTest() } }
+                        Text(test).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
                 } else {
                     TextField("Model", text: $model.settings.providers[index].model)
                     if !available.isEmpty {

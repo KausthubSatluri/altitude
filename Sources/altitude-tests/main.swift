@@ -10,15 +10,21 @@ if CommandLine.arguments.dropFirst().first == "bench" {
     exit(0)
 }
 
-// `altitude-tests cli <n>`: n back-to-back calls to the active CLI provider, timed (a step that never returns shows here).
+// `altitude-tests cli <n> [provider] [model]`: n back-to-back calls to a CLI provider, timed.
 if CommandLine.arguments.dropFirst().first == "cli" {
-    let n = Int(CommandLine.arguments.dropFirst(2).first ?? "") ?? 10
-    let client = ChatClient(Settings.load().active)
+    let args = Array(CommandLine.arguments.dropFirst(2))
+    let n = Int(args.first ?? "") ?? 10
+    let s = Settings.load()
+    var cfg = args.count >= 2 ? (s.providers.first(where: { $0.id == args[1] }) ?? s.active) : s.active
+    if args.count >= 3 { cfg.model = args[2] }
+    let client = ChatClient(cfg)
+    if cfg.kind == .antigravity { print("models:", (try? await client.listModels())?.prefix(6).joined(separator: ", ") ?? "") }
     for i in 1...n {
         let t0 = Date()
-        let (r, _) = try await client.stream([ChatMessage(.system, "Reply with JSON only."), ChatMessage(.user, "Reply {\"n\":\(i)}")]) { _ in }
-        print(String(format: "%2d %.2f s %@", i, Date().timeIntervalSince(t0), r.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let (r, u) = try await client.stream([ChatMessage(.system, "Reply with JSON only."), ChatMessage(.user, "Reply {\"n\":\(i)}")]) { _ in }
+        print(String(format: "%2d %.2f s (in:%d cached:%d) %@", i, Date().timeIntervalSince(t0), u.input, u.cached, r.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
+    CLIModel.Pool.shared.drain()
     exit(0)
 }
 
@@ -364,6 +370,16 @@ do {
     check(c == "{\"done\":true}" && u2.input == 900 && u2.cached == 800 && f2 == nil, "codex exec --json message + usage")
     _ = CLIModel.codexEvent(["type": "turn.failed", "error": ["message": "auth required"]], &u2, &t2, &f2)
     check(f2 == "auth required", "codex failure surfaces")
+
+    var u4 = Usage(), t4 = "", f4: String?
+    let a1 = CLIModel.acpEvent(["method": "session/update", "params": ["update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "{\"done\":true}"]]]], promptID: 4, &u4, &t4, &f4)
+    let a2 = CLIModel.acpEvent(["id": 4, "result": ["stopReason": "end_turn", "usage": ["inputTokens": 1200, "outputTokens": 45, "cachedReadTokens": 900]]], promptID: 4, &u4, &t4, &f4)
+    check(a1.delta == "{\"done\":true}" && !a1.done && a2.done && u4.input == 1200 && u4.output == 45 && u4.cached == 900 && f4 == nil, "antigravity acp chunk + usage")
+    let aPerm = CLIModel.acpEvent(["id": 9, "method": "session/request_permission", "params": [:]], promptID: 4, &u4, &t4, &f4)
+    check((aPerm.permissionID as? Int) == 9 && !aPerm.done, "antigravity acp permission request detected")
+    let aErr = CLIModel.acpEvent(["id": 4, "error": ["message": "login required"]], promptID: 4, &u4, &t4, &f4)
+    check(aErr.done && f4 == "login required", "antigravity acp error surfaces")
+    check(ProviderKind.antigravity.isCLI && !ProviderKind.gemini.isCLI && ProviderConfig.presets.contains { $0.id == "antigravity" && $0.kind == .antigravity }, "antigravity preset present")
 }
 
 // "Screen unchanged" must notice small changes, e.g. two new digits on a calculator.

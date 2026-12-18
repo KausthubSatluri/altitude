@@ -63,7 +63,7 @@ struct HomeView: View {
 
     private var modelReady: Bool {
         let kind = model.settings.active.kind
-        return kind == .claudeCode || kind == .codex ? CLIModel.binary(kind) != nil : true
+        return kind.isCLI ? CLIModel.binary(kind) != nil : true
     }
 }
 

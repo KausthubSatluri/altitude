@@ -27,7 +27,7 @@ public struct ChatClient: Sendable {
     public init(_ config: ProviderConfig) { self.config = config }
 
     public func stream(_ messages: [ChatMessage], onDelta: (String) -> Void) async throws -> (String, Usage) {
-        if config.kind == .claudeCode || config.kind == .codex { return try await CLIModel.stream(config, messages, onDelta: onDelta) }
+        if config.kind.isCLI { return try await CLIModel.stream(config, messages, onDelta: onDelta) }
         let request = try buildRequest(messages)
         let started = Date()
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
@@ -79,7 +79,7 @@ public struct ChatClient: Sendable {
             }
             let parts = (((o["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]]) ?? []
             return parts.compactMap { $0["text"] as? String }.joined()
-        case .claudeCode, .codex: return ""   // see CLIModels.swift
+        case .claudeCode, .codex, .antigravity: return ""   // see CLIModels.swift
         }
     }
 
@@ -88,7 +88,7 @@ public struct ChatClient: Sendable {
 
     func buildRequest(_ messages: [ChatMessage]) throws -> URLRequest {
         let base = config.baseURL.hasSuffix("/") ? String(config.baseURL.dropLast()) : config.baseURL
-        guard !base.isEmpty, config.kind != .claudeCode, config.kind != .codex else { throw ProviderError(message: "\(config.name) has no HTTP endpoint") }
+        guard !base.isEmpty, !config.kind.isCLI else { throw ProviderError(message: "\(config.name) has no HTTP endpoint") }
         let key = config.apiKey
         var url: URL, body: [String: Any], headers = ["Content-Type": "application/json"]
         let system = messages.filter { $0.role == .system }.map(\.text).joined(separator: "\n\n")
@@ -133,7 +133,7 @@ public struct ChatClient: Sendable {
             }
             body = ["contents": contents, "systemInstruction": ["parts": [["text": system]]],
                     "generationConfig": ["maxOutputTokens": maxTokens, "temperature": temperature]]
-        case .claudeCode, .codex: throw ProviderError(message: "CLI providers have no HTTP request")
+        case .claudeCode, .codex, .antigravity: throw ProviderError(message: "CLI providers have no HTTP request")
         }
         var req = URLRequest(url: url, timeoutInterval: 120)
         req.httpMethod = "POST"
@@ -146,6 +146,7 @@ public struct ChatClient: Sendable {
     public func listModels() async throws -> [String] {
         switch config.kind {   // the CLIs take aliases
         case .claudeCode: return ["haiku", "sonnet", "opus"]
+        case .antigravity: return await CLIModel.antigravityModels()
         case .codex: return []
         default: break
         }
@@ -156,7 +157,7 @@ public struct ChatClient: Sendable {
             case .openai: req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             case .anthropic: req.setValue(key, forHTTPHeaderField: "x-api-key"); req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             case .gemini: req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-            case .claudeCode, .codex: break
+            case .claudeCode, .codex, .antigravity: break
             }
         }
         let (data, _) = try await URLSession.shared.data(for: req)
