@@ -28,6 +28,37 @@ if CommandLine.arguments.dropFirst().first == "cli" {
     exit(0)
 }
 
+// `altitude-tests cli-shot <n> <provider> <model> [shot.jpg]`: n-step ContextWindow + screenshot benchmark via ChatClient.
+if CommandLine.arguments.dropFirst().first == "cli-shot" {
+    let args = Array(CommandLine.arguments.dropFirst(2))
+    let n = Int(args.first ?? "") ?? 3
+    let s = Settings.load()
+    var cfg = args.count >= 2 ? (s.providers.first(where: { $0.id == args[1] }) ?? s.active) : s.active
+    if args.count >= 3 { cfg.model = args[2] }
+    let shotPath = args.count >= 4 ? args[3] : NSHomeDirectory() + "/Library/Caches/Altitude/shots/18.jpg"
+    let jpeg = try Data(contentsOf: URL(fileURLWithPath: shotPath))
+    let client = ChatClient(cfg)
+    let sys = """
+    You are Daedalus. You see the user's Mac in a screenshot each turn and operate it with mouse and keyboard actions.
+    Reply with ONE JSON object and nothing else:
+    {"status":"2-4 word title","seen":"what the screenshot shows","actions":[],"note":"what you did","done":false}
+    """
+    var ctx = ContextWindow(keepTurns: 4, budgetTokens: 6000)
+    for i in 1...n {
+        let userText = i == 1
+            ? "NEW REQUEST. User: Check what app is open on screen.\n(screenshot 1512x982; coordinates 0..1000)"
+            : "Continue (step \(i)). The task: Check what app is open on screen.\n(screenshot 1512x982; coordinates 0..1000)"
+        let msgs = ctx.messages(system: sys, current: userText, jpeg: jpeg)
+        let t0 = Date()
+        let (r, u) = try await client.stream(msgs) { _ in }
+        let ft = u.firstTokenSeconds.map { String(format: "%.2f", $0) } ?? "-"
+        print(String(format: "%2d ft:%@s total:%.2fs (in:%d cached:%d out:%d) %@", i, ft, Date().timeIntervalSince(t0), u.input, u.cached, u.output, r.trimmingCharacters(in: .whitespacesAndNewlines).prefix(90) as NSString))
+        ctx.append(user: userText, reply: r, note: "step \(i)")
+    }
+    CLIModel.Pool.shared.drain()
+    exit(0)
+}
+
 // `altitude-tests voices <dir>`: enroll from enroll*.wav, then how close every other clip (and 1.5 s pieces) is to that voice.
 if CommandLine.arguments.dropFirst().first == "voices", CommandLine.arguments.count >= 3 {
     let dir = URL(fileURLWithPath: CommandLine.arguments[2])
@@ -388,6 +419,61 @@ do {
           && !ProviderConfig(id: "ac", name: "AC", kind: .antigravity, baseURL: "", model: "claude-opus-5-5-low").usesNormalizedCoords
           && !ProviderConfig(id: "c", name: "C", kind: .claudeCode, baseURL: "", model: "opus").usesNormalizedCoords,
           "only Gemini models use 0-1000 normalized coordinates")
+
+    // Antigravity ACP args isolate customizations and session reuse avoids re-sending flattened history.
+    let acpA = CLIModel.acpArgs(geminiDir: "/tmp/agy-isolated")
+    check(acpA == ["acp", "--include-default-customizations=false", "--gemini-dir", "/tmp/agy-isolated", "--disable-telemetry"], "acpArgs strips customizations and isolates gemini-dir")
+    let img1 = Data([1, 2]), img2 = Data([3, 4])
+    let pFresh = CLIModel.acpPlan([ChatMessage(.system, "SYS"), ChatMessage(.user, "step 1", jpeg: img1)], activeSession: nil, model: "gemini-4-hydrogen-low")
+    check(!pFresh.reuseSession && pFresh.prompt == "step 1" && pFresh.jpeg == img1, "acpPlan starts fresh when no active session")
+    let s1 = CLIModel.ACPSessionState(system: "SYS", model: "gemini-4-hydrogen-low", lastUserText: "step 1", turns: 1)
+    let pReuse = CLIModel.acpPlan([
+        ChatMessage(.system, "SYS"),
+        ChatMessage(.user, "step 1 [old screenshot omitted]"),
+        ChatMessage(.assistant, "{\"done\":false}"),
+        ChatMessage(.user, "Continue.", jpeg: img2),
+    ], activeSession: s1, model: "gemini-4-hydrogen-low")
+    check(pReuse.reuseSession && pReuse.prompt == "Continue." && !pReuse.prompt.contains("Earlier in this task") && pReuse.jpeg == img2, "acpPlan reuses session on continuation without duplicating history")
+    let longUser = String(repeating: "a", count: 1900)
+    let sLong = CLIModel.ACPSessionState(system: "SYS", model: "gemini-4-hydrogen-low", lastUserText: longUser, turns: 1)
+    let pTrunc = CLIModel.acpPlan([
+        ChatMessage(.system, "SYS"),
+        ChatMessage(.user, String(longUser.prefix(1800)) + " [old screenshot omitted]"),
+        ChatMessage(.assistant, "{}"),
+        ChatMessage(.user, "Continue.", jpeg: img2),
+    ], activeSession: sLong, model: "gemini-4-hydrogen-low")
+    check(pTrunc.reuseSession, "acpPlan matches ContextWindow's 1800-char truncated prior turn")
+    let pNewReq = CLIModel.acpPlan([
+        ChatMessage(.system, "SYS"),
+        ChatMessage(.user, "step 1 [old screenshot omitted]"),
+        ChatMessage(.assistant, "{}"),
+        ChatMessage(.user, "NEW REQUEST. User: open Notes", jpeg: img2),
+    ], activeSession: s1, model: "gemini-4-hydrogen-low")
+    check(!pNewReq.reuseSession && pNewReq.prompt.contains("Earlier in this task"), "acpPlan resets session on NEW REQUEST")
+    let sCap = CLIModel.ACPSessionState(system: "SYS", model: "gemini-4-hydrogen-low", lastUserText: "step 3", turns: 3)
+    let pCap = CLIModel.acpPlan([
+        ChatMessage(.system, "SYS"),
+        ChatMessage(.user, "step 3 [old screenshot omitted]"),
+        ChatMessage(.assistant, "{}"),
+        ChatMessage(.user, "Continue.", jpeg: img2),
+    ], activeSession: sCap, model: "gemini-4-hydrogen-low", maxReusedTurns: 3)
+    check(!pCap.reuseSession && pCap.prompt.contains("Earlier in this task"), "acpPlan resets session after maxReusedTurns")
+    let pModel = CLIModel.acpPlan([
+        ChatMessage(.system, "SYS"),
+        ChatMessage(.user, "step 1 [old screenshot omitted]"),
+        ChatMessage(.assistant, "{}"),
+        ChatMessage(.user, "Continue.", jpeg: img2),
+    ], activeSession: s1, model: "gemini-4-neon-low")
+    check(!pModel.reuseSession, "acpPlan resets session when model changes")
+    let pSys = CLIModel.acpPlan([
+        ChatMessage(.system, "SYS2"),
+        ChatMessage(.user, "step 1 [old screenshot omitted]"),
+        ChatMessage(.assistant, "{}"),
+        ChatMessage(.user, "Continue.", jpeg: img2),
+    ], activeSession: s1, model: "gemini-4-hydrogen-low")
+    check(!pSys.reuseSession, "acpPlan resets session when system prompt changes")
+    let pSingle = CLIModel.acpPlan([ChatMessage(.system, "SYS"), ChatMessage(.user, "Reply 2")], activeSession: s1, model: "gemini-4-hydrogen-low")
+    check(!pSingle.reuseSession, "acpPlan never reuses session across unrelated single-turn calls")
 }
 
 // "Screen unchanged" must notice small changes, e.g. two new digits on a calculator.

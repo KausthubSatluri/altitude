@@ -233,8 +233,63 @@ public enum CLIModel {
         return ("", true, nil)
     }
 
-    /// Keeps one initialized `agy acp` process warm across turns (new session takes ~10 ms vs ~1.6 s cold).
-    /// Each call gets a fresh session so old screenshots never pile up; idle processes exit after 60 s.
+    /// Isolated `.gemini` directory so `agy acp` doesn't inject ~/.gemini plugins, skills, MCP schemas, or GEMINI.md.
+    static let acpGeminiDir: URL = {
+        let url = Paths.cache.appendingPathComponent("agy-gemini", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
+    public static func acpArgs(geminiDir: String? = nil) -> [String] {
+        ["acp", "--include-default-customizations=false", "--gemini-dir", geminiDir ?? acpGeminiDir.path, "--disable-telemetry"]
+    }
+
+    public struct ACPSessionState: Equatable, Sendable {
+        public let system: String
+        public let model: String
+        public let lastUserText: String
+        public let turns: Int
+        public init(system: String, model: String, lastUserText: String, turns: Int) {
+            self.system = system; self.model = model; self.lastUserText = lastUserText; self.turns = turns
+        }
+    }
+
+    public struct ACPRequestPlan: Equatable, Sendable {
+        public let reuseSession: Bool
+        public let system: String
+        public let prompt: String
+        public let lastUserText: String
+        public let jpeg: Data?
+    }
+
+    /// Decides whether an `agy acp` call can reuse the active session (sending only the newest turn + image
+    /// for a warm-cache hit without duplicating history) or needs a fresh `session/new` with flattened context.
+    public static func acpPlan(_ messages: [ChatMessage], activeSession: ACPSessionState?, model: String, maxReusedTurns: Int = 3) -> ACPRequestPlan {
+        let system = messages.filter { $0.role == .system }.map(\.text).joined(separator: "\n\n")
+        let convo = messages.filter { $0.role != .system }
+        let lastText = convo.last?.text ?? ""
+        let jpeg = convo.last(where: { $0.jpeg != nil })?.jpeg
+        if let s = activeSession,
+           s.turns < maxReusedTurns,
+           s.system == system,
+           s.model == model,
+           !lastText.hasPrefix("NEW REQUEST"),
+           convo.count >= 3,
+           convo[convo.count - 2].role == .assistant,
+           convo[convo.count - 3].role == .user {
+            let prev = convo[convo.count - 3].text
+            let omitted = String(s.lastUserText.prefix(1800)) + " [old screenshot omitted]"
+            if prev == s.lastUserText || prev == omitted {
+                return ACPRequestPlan(reuseSession: true, system: system, prompt: lastText, lastUserText: lastText, jpeg: jpeg)
+            }
+        }
+        let flat = flatten(messages)
+        return ACPRequestPlan(reuseSession: false, system: flat.system, prompt: flat.prompt, lastUserText: lastText, jpeg: flat.jpeg)
+    }
+
+    /// Keeps one initialized `agy acp` process warm across turns and reuses the active session for a small window
+    /// of consecutive steps of the same task (hitting prompt cache while capping accumulated screenshots);
+    /// idle processes exit after 60 s.
     actor ACPPool {
         private final class LineReader {
             var iter: AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator
@@ -242,6 +297,7 @@ public enum CLIModel {
             func next() async throws -> String? { try await iter.next() }
         }
         static let shared = ACPPool()
+        private static let maxReusedTurns = 3
         private var proc: Process?
         private var input: FileHandle?
         private var reader: LineReader?
@@ -249,11 +305,12 @@ public enum CLIModel {
         private var binPath = ""
         private var busy = false
         private var idle: Task<Void, Never>?
+        private var session: (id: String, state: CLIModel.ACPSessionState)?
 
         func drain() {
             idle?.cancel(); idle = nil
             if let p = proc, p.isRunning { p.terminate() }
-            proc = nil; input = nil; reader = nil; binPath = ""; busy = false
+            proc = nil; input = nil; reader = nil; binPath = ""; busy = false; session = nil
         }
 
         private func resetIdle() {
@@ -282,7 +339,7 @@ public enum CLIModel {
             if !busy, let p = proc, p.isRunning, binPath == bin, let r = reader { return r }
             drain()
             let p = Process(), i = Pipe(), o = Pipe()
-            p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["acp"]
+            p.executableURL = URL(fileURLWithPath: bin); p.arguments = CLIModel.acpArgs()
             p.currentDirectoryURL = Paths.cache
             var env = ProcessInfo.processInfo.environment; env["PATH"] = shellPath
             p.environment = env
@@ -303,9 +360,13 @@ public enum CLIModel {
 
         func stream(bin: String, config: ProviderConfig, messages: [ChatMessage], onDelta: (String) -> Void) async throws -> (String, Usage) {
             idle?.cancel(); idle = nil
-            let (system, prompt, jpeg) = CLIModel.flatten(messages)
             let started = Date()
             let r = try await ensureReady(bin: bin)
+            let plan = CLIModel.acpPlan(messages, activeSession: session?.state, model: config.model, maxReusedTurns: Self.maxReusedTurns)
+            let reusedSID = plan.reuseSession ? session?.id : nil
+            let prevTurns = plan.reuseSession ? (session?.state.turns ?? 0) : 0
+            // Clear until this turn completes cleanly so an interrupted turn is never reused.
+            session = nil
             busy = true
             let activeProc = proc
             let watchdog = DispatchWorkItem { if activeProc?.isRunning == true { activeProc?.terminate() } }
@@ -314,34 +375,39 @@ public enum CLIModel {
 
             do {
                 return try await withTaskCancellationHandler {
-                    // Fresh session per step (~10 ms on warm process) so earlier screenshots aren't re-billed.
-                    let newID = nextID; nextID += 1
-                    let sysPrompt = system + "\nDo not call any tools, read files, or run commands. Reply with ONE JSON object only."
-                    try writeJSON(["jsonrpc": "2.0", "id": newID, "method": "session/new", "params": [
-                        "cwd": Paths.cache.path, "mcpServers": [],
-                        "_meta": ["antigravity": ["systemPrompt": ["append": sysPrompt]]]
-                    ]])
-                    let sessResp = try await readResponse(for: newID, using: r)
-                    if let err = (sessResp["error"] as? [String: Any])?["message"] as? String {
-                        throw ProviderError(message: "\(config.name): \(err)")
-                    }
-                    guard let sid = (sessResp["result"] as? [String: Any])?["sessionId"] as? String else {
-                        throw ProviderError(message: "\(config.name) did not return a session ID.")
-                    }
-
-                    if !config.model.isEmpty {
-                        let mID = nextID; nextID += 1
-                        try writeJSON(["jsonrpc": "2.0", "id": mID, "method": "session/set_model",
-                                       "params": ["sessionId": sid, "modelId": config.model]])
-                        let mResp = try await readResponse(for: mID, using: r)
-                        if let err = (mResp["error"] as? [String: Any])?["message"] as? String {
+                    let sid: String
+                    if let existing = reusedSID {
+                        sid = existing
+                    } else {
+                        let newID = nextID; nextID += 1
+                        let sysPrompt = plan.system + "\nDo not call any tools, read files, or run commands. Reply with ONE JSON object only."
+                        try writeJSON(["jsonrpc": "2.0", "id": newID, "method": "session/new", "params": [
+                            "cwd": Paths.cache.path, "mcpServers": [],
+                            "_meta": ["antigravity": ["systemPrompt": ["append": sysPrompt]]]
+                        ]])
+                        let sessResp = try await readResponse(for: newID, using: r)
+                        if let err = (sessResp["error"] as? [String: Any])?["message"] as? String {
                             throw ProviderError(message: "\(config.name): \(err)")
+                        }
+                        guard let created = (sessResp["result"] as? [String: Any])?["sessionId"] as? String else {
+                            throw ProviderError(message: "\(config.name) did not return a session ID.")
+                        }
+                        sid = created
+
+                        if !config.model.isEmpty {
+                            let mID = nextID; nextID += 1
+                            try writeJSON(["jsonrpc": "2.0", "id": mID, "method": "session/set_model",
+                                           "params": ["sessionId": sid, "modelId": config.model]])
+                            let mResp = try await readResponse(for: mID, using: r)
+                            if let err = (mResp["error"] as? [String: Any])?["message"] as? String {
+                                throw ProviderError(message: "\(config.name): \(err)")
+                            }
                         }
                     }
 
                     var blocks: [[String: Any]] = []
-                    if let jpeg { blocks.append(["type": "image", "data": jpeg.base64EncodedString(), "mimeType": "image/jpeg"]) }
-                    blocks.append(["type": "text", "text": prompt])
+                    if let jpeg = plan.jpeg { blocks.append(["type": "image", "data": jpeg.base64EncodedString(), "mimeType": "image/jpeg"]) }
+                    blocks.append(["type": "text", "text": plan.prompt])
                     let pID = nextID; nextID += 1
                     try writeJSON(["jsonrpc": "2.0", "id": pID, "method": "session/prompt",
                                    "params": ["sessionId": sid, "prompt": blocks]])
@@ -368,6 +434,7 @@ public enum CLIModel {
                     if text.isEmpty {
                         throw ProviderError(message: "\(config.name) gave no answer. Is it signed in? Run `agy login` once in Terminal.")
                     }
+                    session = (sid, CLIModel.ACPSessionState(system: plan.system, model: config.model, lastUserText: plan.lastUserText, turns: prevTurns + 1))
                     busy = false
                     resetIdle()
                     return (text, usage)
