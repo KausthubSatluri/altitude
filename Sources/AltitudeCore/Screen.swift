@@ -56,8 +56,16 @@ public enum Screen {
                 let title = (w[kCGWindowName as String] as? String).map { String($0.prefix(40)) } ?? ""
                 return title.isEmpty ? app : "\(app) — \(title)"
             }
-            return DisplayInfo(number: i + 1, id: s.0, name: s.1, bounds: b, windows: Array(here.prefix(4)))
+            return DisplayInfo(number: i + 1, id: s.0, name: s.1, bounds: b, windows: Array(here.prefix(12)))
         }
+    }
+
+    /// Open apps without a window in view: hidden, minimized, or on another desktop.
+    public static func appsOutOfView() -> [String] {
+        let wins = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let seen = Set(wins.filter { ($0[kCGWindowLayer as String] as? Int) == 0 }.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
+        return NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() && !seen.contains($0.processIdentifier) }
+            .compactMap(\.localizedName).filter { $0 != "Finder" }
     }
 
     /// The display under a global point (the pointer by default).

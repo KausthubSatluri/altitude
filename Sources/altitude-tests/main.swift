@@ -186,12 +186,14 @@ func echoTest() throws {
 
 /// `altitude-tests scene <mic.wav> <ref.wav> <enroll dir>`: the whole path, faster than real time: the Mac plays ref while the
 /// mic hears mic; prints each judged turn. ref "-": nothing playing.
+nonisolated(unsafe) var sceneAt = 0
+nonisolated(unsafe) var again: (@Sendable (String) -> Void)?
 func sceneTest() throws {
     let a = CommandLine.arguments, vp = try VoicePrint()
     VoicePrint.threshold = 0.46
     let l = Listener(whisper: try Whisper(model: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ALTITUDE_WHISPER"]!)))
     let asleep = ProcessInfo.processInfo.environment["ALTITUDE_WAKE"] == "1"
-    if asleep { l.silence = 0.5; l.onWake = { print("  WOKE, then: \"\($0)\"") } } else { l.parakeet = try Parakeet() }
+    if asleep { l.silence = 0.5; l.onWake = { r in print(String(format: "  WOKE at %.2fs, then: \"%@\"", Double(sceneAt) / 16000, r)); l.drainLater { l.onWake = again } }; again = l.onWake; l.onRequest = { print("  request: \"\($0)\"") } } else { l.parakeet = try Parakeet() }
     if a[4] != "-" { l.voice = vp }
     if a[4] != "-" { l.profile = VoicePrint.profile(from: try FileManager.default.contentsOfDirectory(atPath: a[4]).filter { $0.hasPrefix("enroll") }.sorted().compactMap { vp.embed(VoicePrint.voiced(try readWAV(a[4] + "/" + $0))) }) }
     l.onJudged = { print(String(format: "  match %.2f", $0) + ($1.map { String(format: " share %.2f", $0) } ?? "")) }
@@ -200,7 +202,7 @@ func sceneTest() throws {
     let mic = try readWAV(a[2]), ref = a[3] == "-" ? [] : try readWAV(a[3])
     if !ref.isEmpty { l.removeEcho(true) }
     for i in stride(from: 0, to: mic.count - 1600, by: 1600) {
-        let t = 50 + Double(i) / 16000
+        let t = 50 + Double(i) / 16000; sceneAt = i + 1600
         if i + 1600 <= ref.count { l.playing(Array(ref[i..<(i + 1600)]), at: t) }
         l.feed(Array(mic[i..<(i + 1600)]), at: t)
         l.drain(); if !asleep { Thread.sleep(forTimeInterval: 0.02) }   // room for drafts
@@ -549,6 +551,15 @@ do {
     let a = CGRect(x: 0, y: 30, width: 1000, height: 800)
     check(SystemControls.rect(.right, in: a, size: .zero) == CGRect(x: 500, y: 30, width: 500, height: 800) && SystemControls.rect(.center, in: a, size: CGSize(width: 400, height: 2000)) == CGRect(x: 300, y: 30, width: 400, height: 800), "instant: window places")
     check(Agent.problem(["system": "volume 25%"], width: 10, height: 10) == nil && Agent.problem(["system": "make coffee"], width: 10, height: 10) != nil, "instant: the model can use them too")
+}
+
+// Quitting the app that was meant, and nothing else.
+do {
+    check(QuickCommand.parseAll("Close Find My on my laptop screen.") == [.quit("find my", exact: true)], "quit: the screen doesn't matter")
+    check(QuickCommand.parseAll("Also close Finder and quit Spotify.") == [.quit("finder", exact: true), .quit("spotify", exact: false)], "quit: two in one request (\(String(describing: QuickCommand.parseAll("Also close Finder and quit Spotify."))))")
+    check(Agent.refusedKey("cmd+q") != nil && Agent.refusedKey("option+right") != nil && Agent.refusedKey("alt+left") != nil, "keys that hit the wrong thing are refused")
+    check(Agent.refusedKey("cmd+w") == nil && Agent.refusedKey("shift+option+right") == nil && Agent.refusedKey("cmd+right") == nil && Agent.refusedKey("q") == nil && Agent.refusedKey("ctrl+cmd+q") == nil, "other keys are fine")
+    check(Agent.problem(["quit": "Find My"], width: 10, height: 10) == nil && Agent.problem(["quit": ""], width: 10, height: 10) != nil && Agent.problem(["select": ["a", 2]], width: 10, height: 10) == nil, "quit and select actions")
 }
 
 // Waking by name.

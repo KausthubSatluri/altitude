@@ -129,7 +129,7 @@ struct ModelsSettings: View {
                 }
             }
             Section("Token budget") {
-                Stepper("Screenshot width: \(model.settings.screenshotWidth) px", value: $model.settings.screenshotWidth, in: 512...1600, step: 128)
+                Stepper("Screenshot width: \(model.settings.screenshotWidth) px", value: $model.settings.screenshotWidth, in: 616...1896, step: 128)
                 Stepper("Recent steps kept verbatim: \(model.settings.historyTurns)", value: $model.settings.historyTurns, in: 1...12)
                 Stepper("Context budget: \(model.settings.contextBudgetTokens) tokens", value: $model.settings.contextBudgetTokens, in: 2000...32000, step: 1000)
             }

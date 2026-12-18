@@ -181,6 +181,46 @@ public enum UIElements {
         }
     }
 
+    /// Selects words in the focused text field, exactly, without the pointer. Returns why not, or nil when they're selected.
+    public static func select(_ words: String, occurrence: Int?, in pid: pid_t?) async -> String? {
+        guard let pid else { return "no app is in front" }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1)
+        guard let f = attr(app, kAXFocusedUIElementAttribute) else { return "no text field has the cursor: click in it first" }
+        let field = f as! AXUIElement
+        guard let value = attr(field, kAXValueAttribute) as? String, !value.isEmpty else { return "the focused field's text can't be read: zoom in and use arrows with shift" }
+        let text = value as NSString
+        var found: [NSRange] = []
+        for options in [[], [.caseInsensitive]] as [NSString.CompareOptions] where found.isEmpty {
+            var from = 0
+            while from < text.length {
+                let r = text.range(of: words, options: options, range: NSRange(location: from, length: text.length - from))
+                if r.location == NSNotFound { break }
+                found.append(r); from = r.location + max(1, r.length)
+            }
+        }
+        guard !found.isEmpty else { return "\"\(words.prefix(60))\" isn't in the focused field. It says: \"\(value.prefix(300))\"" }
+        if found.count > 1, occurrence == nil { return "that appears \(found.count) times: include more words around it, or give [text, which one]" }
+        guard let n = occurrence ?? 1 as Int?, found.indices.contains(n - 1) else { return "there are only \(found.count)" }
+        var range = CFRange(location: found[n - 1].location, length: found[n - 1].length)
+        let cannot = "this field doesn't allow exact selection: zoom in, or use arrows with shift"
+        guard let v = AXValueCreate(.cfRange, &range), AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, v) == .success else { return cannot }
+        let wanted = text.substring(with: found[n - 1])
+        for _ in 0..<8 {
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            if attr(field, kAXSelectedTextAttribute) as? String == wanted { return nil }
+        }
+        return cannot
+    }
+
+    /// Presses the close button of each of an app's windows.
+    public static func closeWindows(of pid: pid_t) {
+        let app = AXUIElementCreateApplication(pid)
+        for w in (attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
+            if let b = attr(w, kAXCloseButtonAttribute) { AXUIElementPerformAction(b as! AXUIElement, kAXPressAction as CFString) }
+        }
+    }
+
     /// Dev aid: role paths of elements whose text contains `text`.
     public static func find(text: String, app pid: pid_t?) -> String {
         guard let pid else { return "no app" }

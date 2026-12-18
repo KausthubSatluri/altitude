@@ -103,7 +103,8 @@ public struct Settings: Codable, Sendable {
     public var drawings: DrawMode = .helpful
     // Agent / token budget
     public var maxSteps: Int = 200        // a usage check-in after this many steps; long tasks then continue on OK
-    public var screenshotWidth: Int = 1024
+    /// 1512 matches a 14-inch MacBook's points: small text was found 26 times of 30 against 21 at 1024, for ~0.1 s a step. 1800 was slower, not better.
+    public var screenshotWidth: Int = 1512
     public var historyTurns: Int = 10
     public var contextBudgetTokens: Int = 12000
     public var dryRun: Bool = false
@@ -156,6 +157,7 @@ extension Settings {
         drawings = v("drawings", drawings)
         maxSteps = v("maxSteps", maxSteps); if maxSteps == 40 { maxSteps = 200 }
         screenshotWidth = v("screenshotWidth", screenshotWidth)
+        if screenshotWidth == 1024 { screenshotWidth = 1512 }   // the old default
         historyTurns = v("historyTurns", historyTurns); contextBudgetTokens = v("contextBudgetTokens", contextBudgetTokens)
         dryRun = v("dryRun", dryRun); onlyMyVoice = v("onlyMyVoice", onlyMyVoice); wakeByName = v("wakeByName", wakeByName); removeMacSound = v("removeMacSound", removeMacSound); voiceMatch = v("voiceMatch", voiceMatch)
         // Migrate old files: drop removed providers, add new presets, keep the user's edits to existing ones.

@@ -27,6 +27,12 @@ public enum WakeWord {
         if words.count <= 5, let l = words.last, isName([l]) { return "" }   // "wake up, Daedalus"
         return nil
     }
+    /// Whether what was heard without expecting the name sounds at all like it ("Day Dallas", "Deadliss", "Jaedalus"): a d or j
+    /// sound, another d or t, then l and s. Asked of unfinished speech, where guesses are wilder.
+    static func couldBe(_ plain: String) -> Bool {
+        let s = plain.lowercased().folding(options: .diacriticInsensitive, locale: nil).filter(\.isLetter).prefix(16)
+        return String(s).range(of: "^(?:hey|okay|ok|hi)?(?:d|j|th|h)[aeiouy]*(?:d|t|th)?[a-z]{0,4}l[a-z]{0,4}[sz]", options: .regularExpression) != nil
+    }
     /// What was heard without expecting the name is plainly something else ("Dead last again").
     static func soundsOrdinary(_ plain: String) -> Bool {
         let first = plain.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }).prefix(4)

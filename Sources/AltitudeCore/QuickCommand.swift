@@ -47,7 +47,7 @@ public enum QuickCommand: Equatable, Sendable {
         while changed {
             changed = false
             for p in ["hey altitude ", "altitude ", "hey daedalus ", "daedalus ", "okay ", "ok ", "please ", "can you ", "could you ", "would you ", "will you ", "go ahead and ", "just ", "now ",
-                      "i see ", "alright ", "all right ", "so ", "uh ", "um ", "hmm ", "wait ", "interesting ", "cool ", "great ", "nice ", "yeah ", "perfect ", "oh ", "and "]
+                      "i see ", "alright ", "all right ", "so ", "uh ", "um ", "hmm ", "wait ", "interesting ", "cool ", "great ", "nice ", "yeah ", "perfect ", "oh ", "and ", "also ", "then "]
             where t.hasPrefix(p) { t.removeFirst(p.count); changed = true }
             for s in [" please", " for me", " now", " thanks", " thank you"] where t.hasSuffix(s) { t.removeLast(s.count); changed = true }
         }
@@ -91,6 +91,8 @@ public enum QuickCommand: Equatable, Sendable {
             "scroll up": 10, "scroll up a bit": 5, "scroll up a little": 5, "scroll back up": 10, "keep scrolling up": 10, "page up": 20,
             "scroll down a lot": -20, "scroll up a lot": 20]
         if let dy = scrolls[t] { return .scroll(dy) }
+        // "Close Find My on my laptop screen": an app is the same app on any screen.
+        if let r = t.range(of: #"^(?:close|quit|force quit|exit) .+(?= (?:on|from) (?:my |the )?(?:laptop|monitor|other screen|mac|computer)(?: screen)?$)"#, options: .regularExpression) { return parse(String(t[r])) }
         // More than one thing to do ("open Notes and make a list") is a real task.
         var body = t
         for p in ["switch back to ", "go back to ", "back to ", "switch to ", "go to ", "head to ", "take me to ", "return to "] where body.hasPrefix(p) { body.removeFirst(p.count) }
@@ -171,6 +173,7 @@ public enum QuickCommand: Equatable, Sendable {
     static func runningApp(_ spoken: String, exact: Bool) -> NSRunningApplication? {
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }
         let names = running.compactMap(\.localizedName)
+        let spoken = squash(spoken) == "settings" ? "system settings" : spoken
         let n = exact ? names.first { squash($0) == squash(spoken) } : bestMatch(spoken, in: names)
         return n.flatMap { n in running.first { $0.localizedName == n } }
     }

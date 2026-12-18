@@ -274,6 +274,7 @@ final class AppModel: ObservableObject {
             l.onText = nil; l.onPartial = nil; l.onLevel = nil; l.onSpeaking = nil; l.onJudged = nil
             l.onIgnored = nil   // a video playing all day shouldn't fill the log
             l.onRestart = { why in Task { @MainActor in self.log("voice: microphone reopened" + (why.map { " failed: \($0)" } ?? "")) } }
+            l.onRequest = { rest in Task { @MainActor in self.hear(rest, final: true); self.send(rest) } }
             l.onWake = { rest in Task { @MainActor in self.wake(rest) } }
             try l.start()
             listener = l; asleep = true
@@ -342,12 +343,21 @@ final class AppModel: ObservableObject {
                     // Local SkyDive: the speech engine picked in Settings > Voice.
                     switch engine {
                     case .parakeet:
+                        l.parakeet = self.parakeet; l.live = nil
+                        // Loaded alongside: it's already listening, and Whisper covers anything said in that first second.
                         if Parakeet.installed && self.parakeet == nil {
                             let t0 = Date()
-                            self.parakeet = try Parakeet()
-                            self.log(String(format: "voice: Parakeet loaded in %.2f s", Date().timeIntervalSince(t0)))
+                            Task.detached(priority: .userInitiated) {
+                                do {
+                                    let p = try Parakeet()
+                                    await MainActor.run {
+                                        guard self.listener === l, !self.asleep else { return }
+                                        self.parakeet = p; l.parakeet = p
+                                        self.log(String(format: "voice: Parakeet loaded in %.2f s", Date().timeIntervalSince(t0)))
+                                    }
+                                } catch { await MainActor.run { self.log("voice: Parakeet unavailable: \(error.localizedDescription)") } }
+                            }
                         }
-                        l.parakeet = self.parakeet; l.live = nil
                     case .apple:
                         l.parakeet = nil
                         if l.live == nil { l.live = await AppleSpeech.make() }
@@ -365,7 +375,7 @@ final class AppModel: ObservableObject {
                     l.onSpeaking = { s in Task { @MainActor in withAnimation(Motion.quick) { self.userSpeaking = s } } }
                     if let recording { try self.play(recording, into: l) } else { try l.start() }
                     self.listener = l
-                    self.log("voice: listening with \(l.parakeet != nil ? "Parakeet" : l.live != nil ? "Apple live speech" : use.id) (backup: Whisper \(use.id))")
+                    self.log("voice: listening with \(engine == .parakeet && Parakeet.installed ? "Parakeet" : l.live != nil ? "Apple live speech" : use.id) (backup: Whisper \(use.id))")
                     withAnimation(Motion.quick) { self.voiceMode = true; self.muted = false; if !self.working { self.status = "Listening" } }
                     if recording == nil { self.watchMacSound() }
                 } catch { self.show(reply: "Voice unavailable: \(error.localizedDescription)") }

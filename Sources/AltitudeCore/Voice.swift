@@ -242,6 +242,10 @@ public final class Listener: @unchecked Sendable {
     /// Asleep: while set, the only thing listened for is the wake word. Called with whatever was said after it.
     /// Nothing else is kept, shown or sent.
     public var onWake: (@Sendable (String) -> Void)?
+    /// After waking mid-sentence: what followed the name ("Daedalus, pause the music").
+    public var onRequest: (@Sendable (String) -> Void)?
+    private var justWoken = false
+    private var calledAt = 0
     /// A turn dropped because it wasn't your voice (similarity), for the log.
     public var onIgnored: (@Sendable (Float) -> Void)?
     /// Every finished turn's match, and how much of it came from the room (while the Mac plays something), for the log.
@@ -301,6 +305,8 @@ public final class Listener: @unchecked Sendable {
     /// A microphone recording with its clock time, with whatever `playing` was given removed (tests).
     public func feed(_ samples: [Float], at t: Double) { queue.async { self.process(self.echoOn ? self.echo.clean(samples, at: t) : samples) } }
     public func drain() { queue.sync {} }
+    /// Runs something once the current turn is over (tests).
+    public func drainLater(_ f: @escaping @Sendable () -> Void) { queue.async { if self.justWoken { self.queue.asyncAfter(deadline: .now() + 0.002) { self.drainLater(f) } } else { f() } } }
 
     public func setMuted(_ m: Bool) { muted = m; if m { queue.async { self.reset() } } }
 
@@ -310,7 +316,7 @@ public final class Listener: @unchecked Sendable {
     /// Throws away what you've said this turn (Esc): nothing is sent.
     public func discard() { queue.async { if self.speaking { self.reset(); self.onSpeaking?(false) } } }
 
-    private func reset() { segment = []; heardYou = false; misses = 0; checkedAt = 0; speaking = false; quietSamples = 0; partialAt = 0; lastDraft = ""; utterance += 1; live?.cancel() }
+    private func reset() { segment = []; heardYou = false; misses = 0; checkedAt = 0; justWoken = false; calledAt = 0; speaking = false; quietSamples = 0; partialAt = 0; lastDraft = ""; utterance += 1; live?.cancel() }
 
     fileprivate func dropNotYou(_ sim: Float, keep: [Float]) {
         reset(); onSpeaking?(false); onIgnored?(sim)
@@ -322,20 +328,12 @@ public final class Listener: @unchecked Sendable {
         if let enroll = onEnroll { reset(); onSpeaking?(false); live?.cancel(); if audio.count > 16000 { enroll(audio) }; return }
         if let wake = onWake {
             reset(); onSpeaking?(false)
-            guard audio.count > 16000 * 4 / 10 else { return }
-            // The name is at the start: a long speech needs no more than that to rule it out.
-            let start = audio.count > 16000 * 6 ? Array(audio.prefix(16000 * 4)) : audio
-            guard var rest = WakeWord.called(whisper.transcribe(start, prompt: WakeWord.hint)) else { return }
-            if start.count < audio.count { rest = WakeWord.called(whisper.transcribe(audio, prompt: WakeWord.hint)) ?? rest }
-            // Expecting the name makes Whisper hear it in similar words: listen again without the hint, and let clear ones win.
-            guard !WakeWord.soundsOrdinary(whisper.transcribe(start, prompt: "")) else { return }
-            // A short name says little about whose voice it is: only refuse one that clearly isn't yours.
-            if let vp = voice, let p = profile, let e = vp.embed(VoicePrint.voiced(audio)) {
-                let sim = VoicePrint.similarity(e, p)
-                onJudged?(sim, nil)
-                if sim < VoicePrint.reject { onIgnored?(sim); return }
-            }
-            wake(rest)
+            if audio.count > 16000 * 4 / 10, let rest = calledIn(audio, whole: true) { wake(rest) }
+            return
+        }
+        if justWoken {   // it woke while you were still talking: the rest of that breath is your request, if any
+            reset(); onSpeaking?(false)
+            if let rest = WakeWord.called(whisper.transcribe(audio, prompt: WakeWord.hint)), !rest.isEmpty { onRequest?(rest) }
             return
         }
         // The whole turn is judged at once: far more reliable than any single 1.5 s piece.
@@ -408,6 +406,7 @@ public final class Listener: @unchecked Sendable {
         if speaking {
             segment += samples
             if onWake == nil { live?.append(samples) }
+            if onWake != nil, hearName() { return }
             if checkVoice() { return }
             if Double(quietSamples) / 16000 >= Self.endOfTurn(after: lastDraft, base: silence) || segment.count > Self.maxTurn { endTurn() }
             // First draft after 1.2 s: shorter clips make Whisper repeat itself ("open my, open my").
@@ -434,6 +433,36 @@ public final class Listener: @unchecked Sendable {
 }
 
 extension Listener {
+    /// What was said after the name, "" for just the name, nil if it wasn't called (or not by you).
+    fileprivate func calledIn(_ audio: [Float], whole: Bool) -> String? {
+        // The name is at the start: a long speech needs no more than that to rule it out.
+        let start = audio.count > 16000 * 6 ? Array(audio.prefix(16000 * 4)) : audio
+        guard var rest = WakeWord.called(whisper.transcribe(start, prompt: WakeWord.hint)) else { return nil }
+        // Expecting the name makes Whisper hear it in similar words: listen again without the hint, and let clear ones win.
+        let plain = whisper.transcribe(start, prompt: "")
+        guard !WakeWord.soundsOrdinary(plain), whole || WakeWord.couldBe(plain) else { return nil }
+        if start.count < audio.count { rest = WakeWord.called(whisper.transcribe(audio, prompt: WakeWord.hint)) ?? rest }
+        // A short name says little about whose voice it is: only refuse one that clearly isn't yours.
+        if let vp = voice, let p = profile, let e = vp.embed(VoicePrint.voiced(audio)) {
+            let sim = VoicePrint.similarity(e, p)
+            onJudged?(sim, nil)
+            if sim < VoicePrint.reject { if whole { onIgnored?(sim) }; return nil }
+        }
+        return rest
+    }
+
+    /// Asleep, while you're still talking: wakes as soon as the name is out instead of after the pause. Checked every 0.2 s in
+    /// the first 2.5 s of a turn. True if it woke.
+    fileprivate func hearName() -> Bool {
+        let preroll = 8000
+        guard segment.count >= preroll + 8000, segment.count <= preroll + 40000, segment.count - calledAt >= 3200 else { return false }
+        calledAt = segment.count
+        guard calledIn(segment, whole: false) != nil, let wake = onWake else { return false }
+        onWake = nil; justWoken = true
+        wake("")
+        return true
+    }
+
     /// Checks the latest 1.5 s of a turn against your voice, only to end what would never end on its own (a video keeps
     /// playing): clearly not you → drop it; you, then clearly not you → your turn is over. Anything in between is
     /// left for the check of the whole turn, so a sentence is never cut in two by one weak moment. True if it acted.
