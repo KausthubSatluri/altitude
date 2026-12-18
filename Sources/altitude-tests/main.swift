@@ -630,5 +630,24 @@ do {
     check(out.count + rest.count >= total - 1 && out.count + rest.count <= total + 1, "echo: no mic audio is lost")
 }
 
+// Parakeet hotword tokenization: multi-word, mixed case fallback, unknown chars, dedupe.
+do {
+    let vocab: Set<String> = ["▁", "▁F", "ind", "▁M", "y", "▁An", "t", "ig", "ra", "v", "ity", "en", "Z", "▁i", "p", "h", "one", "a", "b", "c", "▁m"]
+    check(Parakeet.tokenizeHotword("Find My", vocab: vocab) == "▁F ind ▁M y", "hotword: multi-word greedy match")
+    check(Parakeet.tokenizeHotword("Antigravity", vocab: vocab) == "▁An t ig ra v ity", "hotword: single-word longest match")
+    check(Parakeet.tokenizeHotword("Zen", vocab: vocab) == "▁ Z en", "hotword: bare word-start marker + capital")
+    check(Parakeet.tokenizeHotword("iPhone", vocab: vocab) == "▁i p h one", "hotword: mixed-case lowercasing fallback")
+    check(Parakeet.tokenizeHotword("macB", vocab: vocab) == "▁m a c b", "hotword: mid-word uppercase fallback to lowercase")
+    check(Parakeet.tokenizeHotword("Zen & Co", vocab: vocab) == nil, "hotword: unknown char returns nil (no <unk>)")
+    check(Parakeet.tokenizeHotword("   ", vocab: vocab) == nil, "hotword: whitespace-only returns nil")
+    let filtered = Parakeet.filterHotwords(["Find My", "find my", "Zen", "Zen & Co", "Bad:Score", "  Antigravity  "], vocab: vocab)
+    check(filtered == ["Find My", "Zen", "Antigravity"], "hotword: dedupe, trim, and filter invalid phrases")
+    if Parakeet.installed {
+        let diskVocab = Parakeet.loadVocab(from: Parakeet.defaultDir.appendingPathComponent("tokens.txt"))
+        check(!diskVocab.isEmpty && !diskVocab.contains("<unk>") && !diskVocab.contains("<blk>"), "hotword: loadVocab skips special tokens")
+        check(Parakeet.tokenizeHotword("Daedalus", vocab: diskVocab) != nil && Parakeet.tokenizeHotword("Mission Control", vocab: diskVocab) != nil, "hotword: tokenizes core terms on disk vocab")
+    }
+}
+
 print("\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

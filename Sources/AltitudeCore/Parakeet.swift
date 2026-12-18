@@ -1,3 +1,4 @@
+import Contacts
 import CSherpa
 import Foundation
 
@@ -9,6 +10,7 @@ import Foundation
 public final class Parakeet: @unchecked Sendable {
     private let recognizer: OpaquePointer
     private let lock = NSLock()
+    public let hotwordCount: Int
 
     public static let name = "Parakeet TDT 0.6B v2 (English)"
     public static let megabytes = 482
@@ -21,31 +23,220 @@ public final class Parakeet: @unchecked Sendable {
     public static let runtimeAvailable = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SherpaOnnxCreateOfflineRecognizer") != nil
 
     public init(dir: URL = Parakeet.defaultDir,
-                threads: Int32 = Int32(ProcessInfo.processInfo.environment["ALTITUDE_STT_THREADS"] ?? "") ?? 4) throws {
+                threads: Int32 = Int32(ProcessInfo.processInfo.environment["ALTITUDE_STT_THREADS"] ?? "") ?? 4,
+                hotwords: [String] = []) throws {
         guard Parakeet.runtimeAvailable else { throw ProviderError(message: "speech runtime unavailable on this Mac") }
-        let owned = Parakeet.files.map { strdup(dir.appendingPathComponent($0).path) }
-            + [strdup("cpu"), strdup("nemo_transducer"), strdup("greedy_search")]
-        defer { owned.forEach { free($0) } }
         guard Parakeet.files.allSatisfy({ FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path) }) else {
             throw ProviderError(message: "the Parakeet speech model is missing in \(dir.path)")
         }
-        var cfg = SherpaOnnxOfflineRecognizerConfig()
-        cfg.feat_config.sample_rate = 16000
-        cfg.feat_config.feature_dim = 80
-        cfg.model_config.transducer.encoder = UnsafePointer(owned[0])
-        cfg.model_config.transducer.decoder = UnsafePointer(owned[1])
-        cfg.model_config.transducer.joiner = UnsafePointer(owned[2])
-        cfg.model_config.tokens = UnsafePointer(owned[3])
-        cfg.model_config.num_threads = threads
-        cfg.model_config.provider = UnsafePointer(owned[4])
-        cfg.model_config.model_type = UnsafePointer(owned[5])
-        cfg.decoding_method = UnsafePointer(owned[6])
-        guard let r = SherpaOnnxCreateOfflineRecognizer(&cfg) else {
+
+        let tokensURL = dir.appendingPathComponent("tokens.txt")
+        var hotwordsFilePath: String?
+        var bpeVocabPath: String?
+        var activeHotwords = 0
+        if !hotwords.isEmpty {
+            let vocab = Parakeet.loadVocab(from: tokensURL)
+            let validPhrases = Parakeet.filterHotwords(hotwords, vocab: vocab)
+            if !validPhrases.isEmpty {
+                let hwURL = Paths.cache.appendingPathComponent("parakeet-hotwords.txt")
+                let bpeURL = Paths.cache.appendingPathComponent("parakeet-bpe.vocab")
+                let content = validPhrases.joined(separator: "\n") + "\n"
+                if (try? content.write(to: hwURL, atomically: true, encoding: .utf8)) != nil,
+                   Parakeet.writeBPEVocab(from: tokensURL, to: bpeURL) {
+                    hotwordsFilePath = hwURL.path
+                    bpeVocabPath = bpeURL.path
+                    activeHotwords = validPhrases.count
+                }
+            }
+        }
+
+        func makeRecognizer(useHotwords: String?, bpeVocab: String?) -> OpaquePointer? {
+            var owned: [UnsafeMutablePointer<CChar>] = Parakeet.files.map { strdup(dir.appendingPathComponent($0).path) }
+                + [strdup("cpu"), strdup("nemo_transducer")]
+            let methodIdx = owned.count
+            owned.append(strdup(useHotwords == nil ? "greedy_search" : "modified_beam_search"))
+            var hotwordsIdx: Int?
+            var unitIdx: Int?
+            var bpeIdx: Int?
+            if let useHotwords, let bpeVocab {
+                hotwordsIdx = owned.count
+                owned.append(strdup(useHotwords))
+                unitIdx = owned.count
+                owned.append(strdup("bpe"))
+                bpeIdx = owned.count
+                owned.append(strdup(bpeVocab))
+            }
+            defer { owned.forEach { free($0) } }
+
+            var cfg = SherpaOnnxOfflineRecognizerConfig()
+            cfg.feat_config.sample_rate = 16000
+            cfg.feat_config.feature_dim = 80
+            cfg.model_config.transducer.encoder = UnsafePointer(owned[0])
+            cfg.model_config.transducer.decoder = UnsafePointer(owned[1])
+            cfg.model_config.transducer.joiner = UnsafePointer(owned[2])
+            cfg.model_config.tokens = UnsafePointer(owned[3])
+            cfg.model_config.num_threads = threads
+            cfg.model_config.provider = UnsafePointer(owned[4])
+            cfg.model_config.model_type = UnsafePointer(owned[5])
+            cfg.decoding_method = UnsafePointer(owned[methodIdx])
+            if let hotwordsIdx, let unitIdx, let bpeIdx {
+                cfg.model_config.modeling_unit = UnsafePointer(owned[unitIdx])
+                cfg.model_config.bpe_vocab = UnsafePointer(owned[bpeIdx])
+                cfg.max_active_paths = 4
+                cfg.hotwords_file = UnsafePointer(owned[hotwordsIdx])
+                cfg.hotwords_score = 1.5
+            }
+            return SherpaOnnxCreateOfflineRecognizer(&cfg)
+        }
+
+        if let hotwordsFilePath, let bpeVocabPath,
+           let r = makeRecognizer(useHotwords: hotwordsFilePath, bpeVocab: bpeVocabPath) {
+            recognizer = r
+            hotwordCount = activeHotwords
+        } else if let r = makeRecognizer(useHotwords: nil, bpeVocab: nil) {
+            recognizer = r
+            hotwordCount = 0
+        } else {
             throw ProviderError(message: "could not load Parakeet from \(dir.path)")
         }
-        recognizer = r
     }
     deinit { SherpaOnnxDestroyOfflineRecognizer(recognizer) }
+
+    // MARK: - Hotword tokenization & vocabulary
+
+    /// Writes a SentencePiece `.vocab` file derived from `tokens.txt` so `sherpa-onnx` (`modeling_unit = "bpe"`)
+    /// can encode hotword phrases directly into `tokens.txt` subwords without an external `bpe.vocab` download.
+    static func writeBPEVocab(from tokensURL: URL, to vocabURL: URL) -> Bool {
+        guard let text = try? String(contentsOf: tokensURL, encoding: .utf8) else { return false }
+        var lines: [String] = []
+        for line in text.split(whereSeparator: \.isNewline) {
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            guard let first = parts.first else { continue }
+            let token = String(first)
+            if token.isEmpty || token == "<blk>" { continue }
+            let idx = parts.count > 1 ? (Int(parts[1]) ?? lines.count) : lines.count
+            let score = token == "<unk>" ? 0.0 : -Double(idx) * 0.01
+            lines.append(String(format: "%@ %.2f", token, score))
+        }
+        guard !lines.isEmpty else { return false }
+        return (try? (lines.joined(separator: "\n") + "\n").write(to: vocabURL, atomically: true, encoding: .utf8)) != nil
+    }
+
+    /// Loads `tokens.txt` (first whitespace-delimited token per line), skipping `<unk>`, `<blk>`, and empty tokens.
+    public static func loadVocab(from url: URL) -> Set<String> {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return parseVocab(text)
+    }
+
+    static func parseVocab(_ text: String) -> Set<String> {
+        var vocab: Set<String> = []
+        for line in text.split(whereSeparator: \.isNewline) {
+            guard let first = line.split(whereSeparator: \.isWhitespace).first else { continue }
+            let token = String(first)
+            if token.isEmpty || token == "<unk>" || token == "<blk>" { continue }
+            vocab.insert(token)
+        }
+        return vocab
+    }
+
+    /// Converts a hotword phrase (e.g. `"Antigravity"`, `"Find My"`) into space-separated SentencePiece tokens
+    /// from `vocab` using greedy longest-match. Returns `nil` if any character cannot be matched.
+    public static func tokenizeHotword(_ phrase: String, vocab: Set<String>) -> String? {
+        let words = phrase.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return nil }
+        var out: [String] = []
+        for word in words {
+            var chars = Array("\u{2581}" + word)
+            var i = 0
+            while i < chars.count {
+                var matched: (token: String, length: Int)?
+                for j in stride(from: chars.count, through: i + 1, by: -1) {
+                    let sub = String(chars[i..<j])
+                    if vocab.contains(sub) { matched = (sub, j - i); break }
+                }
+                if matched == nil {
+                    let lower = Array(String(chars[i...]).lowercased())
+                    chars.replaceSubrange(i..., with: lower)
+                    for j in stride(from: chars.count, through: i + 1, by: -1) {
+                        let sub = String(chars[i..<j])
+                        if vocab.contains(sub) { matched = (sub, j - i); break }
+                    }
+                }
+                guard let m = matched else { return nil }
+                out.append(m.token)
+                i += m.length
+            }
+        }
+        return out.isEmpty ? nil : out.joined(separator: " ")
+    }
+
+    /// Trims, drops phrases containing `:` or un-tokenizable characters, and dedupes case-insensitively while preserving order.
+    public static func filterHotwords(_ phrases: [String], vocab: Set<String>) -> [String] {
+        guard !vocab.isEmpty else { return [] }
+        var seen: Set<String> = []
+        var out: [String] = []
+        for raw in phrases {
+            let phrase = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !phrase.isEmpty, !phrase.contains(":"),
+                  tokenizeHotword(phrase, vocab: vocab) != nil,
+                  seen.insert(phrase.lowercased()).inserted else { continue }
+            out.append(phrase)
+        }
+        return out
+    }
+
+    /// Collects runtime hotwords: installed app names, core Daedalus terms, and (if authorized) macOS Contacts names.
+    public static func defaultHotwords() -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        func add(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count > 1, seen.insert(trimmed.lowercased()).inserted else { return }
+            result.append(trimmed)
+        }
+
+        for term in ["Daedalus", "Mission Control"] { add(term) }
+        for app in QuickCommand.installedApps() { add(app.name) }
+
+        if CNContactStore.authorizationStatus(for: .contacts) == .authorized {
+            let store = CNContactStore()
+            let keys: [CNKeyDescriptor] = [
+                CNContactGivenNameKey as CNKeyDescriptor,
+                CNContactFamilyNameKey as CNKeyDescriptor,
+                CNContactNicknameKey as CNKeyDescriptor,
+            ]
+            let request = CNContactFetchRequest(keysToFetch: keys)
+            var contactCount = 0
+            let maxContacts = 250
+            func addContact(_ raw: String) {
+                guard contactCount < maxContacts else { return }
+                let before = result.count
+                add(raw)
+                if result.count > before { contactCount += 1 }
+            }
+            try? store.enumerateContacts(with: request) { contact, stop in
+                let given = contact.givenName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let family = contact.familyName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let nick = contact.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+                addContact(given)
+                addContact(family)
+                addContact(nick)
+                if !given.isEmpty && !family.isEmpty {
+                    addContact("\(given) \(family)")
+                }
+                if contactCount >= maxContacts { stop.pointee = true }
+            }
+        }
+        return result
+    }
+
+    /// Requests macOS Contacts access non-blockingly if status is `.notDetermined`.
+    public static func requestContactsIfNeeded(_ onGranted: (@Sendable () -> Void)? = nil) {
+        guard CNContactStore.authorizationStatus(for: .contacts) == .notDetermined else { return }
+        CNContactStore().requestAccess(for: .contacts) { granted, _ in
+            if granted { onGranted?() }
+        }
+    }
 
     /// 16 kHz mono float samples in, text out.
     public func transcribe(_ samples: [Float]) -> String {

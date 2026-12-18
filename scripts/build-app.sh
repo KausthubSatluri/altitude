@@ -54,6 +54,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Daedalus listens when you choose Voice so you can talk to it. Speech is transcribed on this Mac.</string>
+  <key>NSContactsUsageDescription</key><string>Daedalus reads contact names to recognize them accurately when you speak.</string>
   <key>NSBluetoothAlwaysUsageDescription</key><string>Daedalus turns Bluetooth on or off when you ask it to.</string>
   <key>NSAppleEventsUsageDescription</key><string>Daedalus opens and controls apps when you ask it to.</string>
   <key>NSHumanReadableCopyright</key><string>Altitude contributors. Apache-2.0.</string>
