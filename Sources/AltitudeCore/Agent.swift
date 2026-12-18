@@ -450,18 +450,10 @@ public final class Agent: @unchecked Sendable {
 
         var failed: [String] = []
         switchedScreen = false
-        var selected = false
         for (i, a) in review.actions.enumerated() {
             try Task.checkCancellation()
-            // Deleting right after selecting, in the same reply, deletes whatever the selection turned out to be:
-            // the user lost a whole note's text to a drag that grabbed more than meant. Look at the selection first.
             var a = a
             if let v = a["press"], let n = nums([v]).first.map(Int.init), n >= 1, n <= elements.count { a["_label"] = elements[n - 1].label }
-            if Self.isDestructive(a), selected {
-                feedback.append("Your \(Self.compactJSON(a, fallback: "delete")) and the actions after it were NOT run: check on this screenshot exactly what is selected first, then delete in a separate step.")
-                break
-            }
-            if Self.isSelecting(a) { selected = true }
             if a["type"] != nil, i > 0, let prev = Optional(review.actions[i - 1]), prev["press"] != nil || prev["click"] != nil {
                 try await Task.sleep(nanoseconds: 250_000_000)   // a field clicked a moment ago isn't focused yet: text went nowhere
             }
@@ -665,12 +657,6 @@ public final class Agent: @unchecked Sendable {
         }
         if let l = a["_label"] as? String { return ["delete", "discard", "remove", "trash", "close"].contains { l.lowercased().contains($0) } }
         return false
-    }
-    /// Selects text or items (whatever a following delete would remove).
-    public static func isSelecting(_ a: [String: Any]) -> Bool {
-        if a["drag"] != nil || a["double"] != nil || a["path"] != nil { return true }
-        guard let k = (a["key"] as? String)?.lowercased().replacingOccurrences(of: " ", with: "") else { return false }
-        return k.hasPrefix("shift+") || k.contains("+shift+") || k == "cmd+a" || k == "command+a"
     }
 
     nonisolated(unsafe) static var shotIndex = 0
