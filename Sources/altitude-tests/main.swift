@@ -630,22 +630,25 @@ do {
     check(out.count + rest.count >= total - 1 && out.count + rest.count <= total + 1, "echo: no mic audio is lost")
 }
 
-// Parakeet hotword tokenization: multi-word, mixed case fallback, unknown chars, dedupe.
+// Parakeet: hotword collection & zero hallucinations on silence and room noise.
 do {
-    let vocab: Set<String> = ["▁", "▁F", "ind", "▁M", "y", "▁An", "t", "ig", "ra", "v", "ity", "en", "Z", "▁i", "p", "h", "one", "a", "b", "c", "▁m"]
-    check(Parakeet.tokenizeHotword("Find My", vocab: vocab) == "▁F ind ▁M y", "hotword: multi-word greedy match")
-    check(Parakeet.tokenizeHotword("Antigravity", vocab: vocab) == "▁An t ig ra v ity", "hotword: single-word longest match")
-    check(Parakeet.tokenizeHotword("Zen", vocab: vocab) == "▁ Z en", "hotword: bare word-start marker + capital")
-    check(Parakeet.tokenizeHotword("iPhone", vocab: vocab) == "▁i p h one", "hotword: mixed-case lowercasing fallback")
-    check(Parakeet.tokenizeHotword("macB", vocab: vocab) == "▁m a c b", "hotword: mid-word uppercase fallback to lowercase")
-    check(Parakeet.tokenizeHotword("Zen & Co", vocab: vocab) == nil, "hotword: unknown char returns nil (no <unk>)")
-    check(Parakeet.tokenizeHotword("   ", vocab: vocab) == nil, "hotword: whitespace-only returns nil")
-    let filtered = Parakeet.filterHotwords(["Find My", "find my", "Zen", "Zen & Co", "Bad:Score", "  Antigravity  "], vocab: vocab)
-    check(filtered == ["Find My", "Zen", "Antigravity"], "hotword: dedupe, trim, and filter invalid phrases")
-    if Parakeet.installed {
-        let diskVocab = Parakeet.loadVocab(from: Parakeet.defaultDir.appendingPathComponent("tokens.txt"))
-        check(!diskVocab.isEmpty && !diskVocab.contains("<unk>") && !diskVocab.contains("<blk>"), "hotword: loadVocab skips special tokens")
-        check(Parakeet.tokenizeHotword("Daedalus", vocab: diskVocab) != nil && Parakeet.tokenizeHotword("Mission Control", vocab: diskVocab) != nil, "hotword: tokenizes core terms on disk vocab")
+    let hw = Parakeet.defaultHotwords()
+    let lower = hw.map { $0.lowercased() }
+    check(Set(lower).contains("daedalus") && Set(lower).contains("mission control"), "parakeet: defaultHotwords includes core terms")
+    check(hw.count == Set(lower).count, "parakeet: defaultHotwords are deduped")
+    if Parakeet.installed, let p = try? Parakeet() {
+        check(p.transcribe([Float](repeating: 0, count: 32000)).isEmpty, "parakeet: 2s silence produces empty transcript")
+        for (idx, rms) in ([0.002, 0.005, 0.010] as [Float]).enumerated() {
+            var s: UInt64 = UInt64(idx + 1)
+            let raw = (0..<32000).map { _ -> Float in
+                s = s &* 6364136223846793005 &+ 1442695040888963407
+                return Float(Int32(truncatingIfNeeded: s >> 32)) / Float(Int32.max)
+            }
+            let cur = sqrt(raw.reduce(0) { $0 + $1 * $1 } / Float(raw.count))
+            let noise = raw.map { $0 * (rms / cur) }
+            let out = p.transcribe(noise)
+            check(out.isEmpty, "parakeet: 2s noise (rms \(rms)) produces empty transcript (got \(String(reflecting: out)))")
+        }
     }
 }
 

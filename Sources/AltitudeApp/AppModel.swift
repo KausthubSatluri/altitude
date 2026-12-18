@@ -346,15 +346,14 @@ final class AppModel: ObservableObject {
                         l.parakeet = self.parakeet; l.live = nil
                         // Loaded alongside: it's already listening, and Whisper covers anything said in that first second.
                         if Parakeet.installed && self.parakeet == nil {
-                            if recording == nil { Parakeet.requestContactsIfNeeded() }
                             let t0 = Date()
                             Task.detached(priority: .userInitiated) {
                                 do {
-                                    let p = try Parakeet(hotwords: Parakeet.defaultHotwords())
+                                    let p = try Parakeet()
                                     await MainActor.run {
                                         guard self.listener === l, !self.asleep else { return }
                                         self.parakeet = p; l.parakeet = p
-                                        self.log(String(format: "voice: Parakeet loaded in %.2f s (%d hotwords)", Date().timeIntervalSince(t0), p.hotwordCount))
+                                        self.log(String(format: "voice: Parakeet loaded in %.2f s", Date().timeIntervalSince(t0)))
                                     }
                                 } catch { await MainActor.run { self.log("voice: Parakeet unavailable: \(error.localizedDescription)") } }
                             }
