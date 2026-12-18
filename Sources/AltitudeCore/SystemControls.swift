@@ -204,7 +204,7 @@ public final class SystemControls: @unchecked Sendable {
 
     /// The Dock draws Mission Control: it's open while the Dock has a screen-sized window up. nil when the Dock always has one
     /// (it isn't set to hide), so there's no telling.
-    static var missionControlOpen: Bool? {
+    public static var missionControlOpen: Bool? {
         guard UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") == true else { return nil }
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         return list.contains { w in

@@ -175,6 +175,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     var log = ""
                     for p in list {
                         if p.hasPrefix("wait "), let s = Double(p.dropFirst(5)) { try? await Task.sleep(for: .seconds(s)); continue }
+                        // "click 900 600": the agent's click, with who owns the window there and who is in front afterwards.
+                        let n = p.split(separator: " ").compactMap { Double($0) }
+                        if p.hasPrefix("click "), n.count == 2 {
+                            let at = CGPoint(x: n[0], y: n[1]), owner = InputDriver.topOwner(at: at), mc = SystemControls.missionControlOpen
+                            await InputDriver().click(at); try? await Task.sleep(for: .seconds(1.5))
+                            log += "\(p) on \(owner) mission control \(mc.map { "\($0)" } ?? "?") -> \(SystemControls.missionControlOpen.map { "\($0)" } ?? "?"), front: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")\n"
+                            continue
+                        }
                         guard let c = SystemCommand.parse(p) else { log += "\(p) -> not instant\n"; continue }
                         let t = Date(), r = await SystemControls.shared.run(c)
                         log += String(format: "%@ -> %@ (%.2fs)\n", p, r ?? "nil: the model does it", Date().timeIntervalSince(t))

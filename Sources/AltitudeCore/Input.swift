@@ -87,13 +87,15 @@ public final class InputDriver: @unchecked Sendable {
         await move(to: p)
         // A click on a window that isn't in front only brings it forward in Firefox-based browsers (Zen)
         // and many other apps, so the click itself is lost. Bring it forward first, then click.
-        clickPid = await Self.appAt(p)
-        if !dryRun, await Self.raiseWindow(at: p) {
+        // Not in Mission Control: its windows belong to macOS, and a plain click there already picks the window under it.
+        let overview = !dryRun && SystemControls.missionControlOpen == true
+        clickPid = overview ? nil : await Self.appAt(p)
+        if !dryRun, !overview, await Self.raiseWindow(at: p) {
             try? await Task.sleep(nanoseconds: 200_000_000)
             // macOS can refuse one app activating another; then do what "open App" does, which it allows.
             if let pid = clickPid, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid,
                let url = NSRunningApplication(processIdentifier: pid)?.bundleURL {
-                let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
+                let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true; cfg.promptsUserIfNeeded = false
                 _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
                 for _ in 0..<12 where NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { try? await Task.sleep(nanoseconds: 50_000_000) }
                 _ = await Self.raiseWindow(at: p)   // that brings its main window: raise the one under the click again
@@ -203,6 +205,20 @@ public final class InputDriver: @unchecked Sendable {
         return p
     }
 
+    /// Parts of macOS that own windows but can't be opened like an app: trying pops up "WindowManager is not open anymore".
+    static func isDesktopPart(_ pid: pid_t) -> Bool {
+        ["com.apple.WindowManager", "com.apple.dock"].contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "")
+    }
+
+    /// For tests: the name of the app whose normal window is on top at a point.
+    public static func topOwner(at p: CGPoint) -> String {
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.first { w in
+            guard (w[kCGWindowLayer as String] as? Int) == 0, let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return false }
+            return r.contains(p)
+        }?[kCGWindowOwnerName as String] as? String ?? "nothing"
+    }
+
     /// The owner of the top normal window under a point (not Daedalus).
     @MainActor static func appAt(_ p: CGPoint) -> pid_t? {
         let me = getpid()
@@ -210,7 +226,7 @@ public final class InputDriver: @unchecked Sendable {
         for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
             guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me, let b = w[kCGWindowBounds as String] as? NSDictionary,
                   let r = CGRect(dictionaryRepresentation: b), r.contains(p) else { continue }
-            return pid
+            return isDesktopPart(pid) ? nil : pid
         }
         return nil
     }
@@ -417,7 +433,7 @@ public final class InputDriver: @unchecked Sendable {
             guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return .null }
             return r
         }
-        guard let hit = normal.first(where: { bounds($0).contains(p) }), let pid = hit[kCGWindowOwnerPID as String] as? pid_t else { return false }
+        guard let hit = normal.first(where: { bounds($0).contains(p) }), let pid = hit[kCGWindowOwnerPID as String] as? pid_t, !isDesktopPart(pid) else { return false }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let isTop = (normal.first.map { ($0[kCGWindowNumber as String] as? Int) == (hit[kCGWindowNumber as String] as? Int) }) ?? false
         if isTop && front == pid { return false }
