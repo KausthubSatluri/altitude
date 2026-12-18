@@ -190,8 +190,10 @@ func sceneTest() throws {
     let a = CommandLine.arguments, vp = try VoicePrint()
     VoicePrint.threshold = 0.46
     let l = Listener(whisper: try Whisper(model: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ALTITUDE_WHISPER"]!)))
-    l.parakeet = try Parakeet(); l.voice = vp
-    l.profile = VoicePrint.profile(from: try FileManager.default.contentsOfDirectory(atPath: a[4]).filter { $0.hasPrefix("enroll") }.sorted().compactMap { vp.embed(VoicePrint.voiced(try readWAV(a[4] + "/" + $0))) })
+    let asleep = ProcessInfo.processInfo.environment["ALTITUDE_WAKE"] == "1"
+    if asleep { l.silence = 0.5; l.onWake = { print("  WOKE, then: \"\($0)\"") } } else { l.parakeet = try Parakeet() }
+    if a[4] != "-" { l.voice = vp }
+    if a[4] != "-" { l.profile = VoicePrint.profile(from: try FileManager.default.contentsOfDirectory(atPath: a[4]).filter { $0.hasPrefix("enroll") }.sorted().compactMap { vp.embed(VoicePrint.voiced(try readWAV(a[4] + "/" + $0))) }) }
     l.onJudged = { print(String(format: "  match %.2f", $0) + ($1.map { String(format: " share %.2f", $0) } ?? "")) }
     l.onIgnored = { print(String(format: "  ignored %.2f", $0)) }
     l.onText = { print("  TURN: " + $0) }
@@ -201,9 +203,19 @@ func sceneTest() throws {
         let t = 50 + Double(i) / 16000
         if i + 1600 <= ref.count { l.playing(Array(ref[i..<(i + 1600)]), at: t) }
         l.feed(Array(mic[i..<(i + 1600)]), at: t)
-        l.drain(); Thread.sleep(forTimeInterval: 0.02)   // room for drafts
+        l.drain(); if !asleep { Thread.sleep(forTimeInterval: 0.02) }   // room for drafts
     }
     Thread.sleep(forTimeInterval: 0.5)
+}
+// `altitude-tests name <wav>...`: how Whisper writes each clip, plain and expecting the wake word.
+if CommandLine.arguments.dropFirst().first == "name" {
+    let w = try Whisper(model: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ALTITUDE_WHISPER"]!))
+    for f in CommandLine.arguments.dropFirst(2) {
+        let a = [Float](repeating: 0, count: 8000) + (try readWAV(f)) + [Float](repeating: 0, count: 8000), t = Date()
+        let x = w.transcribe(a, prompt: ""), d = Date().timeIntervalSince(t)
+        print("\((f as NSString).lastPathComponent) | \(x) | \(w.transcribe(a, prompt: "Daedalus, wake up.")) | \(String(format: "%.2fs", d))")
+    }
+    exit(0)
 }
 if CommandLine.arguments.dropFirst().first == "scene", CommandLine.arguments.count >= 5 { try sceneTest(); exit(0) }
 if CommandLine.arguments.dropFirst().first == "echo", CommandLine.arguments.count >= 4 { try echoTest(); exit(0) }
@@ -490,6 +502,60 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
         let p = seen.lock.withLock { seen.prompts }
         check(p.count == 2 && p[1].contains("check my email from") && p[1].contains("UT Austin admissions"), "a request cut by a pause reaches the model whole (\(p.last ?? ""))")
     }
+}
+
+// Instant Mac controls: what each phrase means, and what must still go to the model.
+do {
+    typealias C = SystemCommand
+    let want: [(String, C)] = [
+        ("Set the volume to around 25%.", .level(.volume, .set(25))), ("Volume 25 percent", .level(.volume, .set(25))), ("set volume to twenty five percent", .level(.volume, .set(25))),
+        ("Turn it up a bit.", .level(.volume, .by(7))), ("Can you turn the volume down a lot?", .level(.volume, .by(-30))), ("turn up the volume", .level(.volume, .by(12))),
+        ("turn the volume up by 20%", .level(.volume, .by(20))), ("turn the volume up to 20", .level(.volume, .set(20))), ("make it louder", .level(.volume, .by(12))), ("a little quieter", .level(.volume, .by(-7))),
+        ("max volume", .level(.volume, .set(100))), ("turn the volume all the way down", .level(.volume, .set(0))), ("Mute.", .mute(true)), ("unmute", .mute(false)), ("turn the sound off", .mute(true)),
+        ("what's the volume at?", .level(.volume, .read)), ("Dim the screen.", .level(.brightness, .by(-12))), ("brightness 40%", .level(.brightness, .set(40))), ("Set the screen brightness to half", .level(.brightness, .set(50))),
+        ("make the screen brighter", .level(.brightness, .by(12))), ("lower the brightness to 30%", .level(.brightness, .set(30))), ("lower the brightness a little", .level(.brightness, .by(-7))), ("brighter", .level(.brightness, .by(12))),
+        ("keyboard light off", .level(.keyboard, .set(0))), ("Turn off the keyboard backlight.", .level(.keyboard, .set(0))), ("keyboard brightness 50%", .level(.keyboard, .set(50))), ("turn on the keyboard light", .level(.keyboard, .set(50))), ("turn the keyboard backlight up", .level(.keyboard, .by(12))),
+        ("turn on dark mode", .toggle(.dark, true)), ("switch to light mode", .toggle(.dark, false)), ("turn night shift off", .toggle(.nightShift, false)), ("enable true tone", .toggle(.trueTone, true)),
+        ("Turn off Bluetooth", .toggle(.bluetooth, false)), ("turn off the Wi-Fi", .toggle(.wifi, false)), ("turn on do not disturb", .toggle(.focus, true)),
+        ("switch to my AirPods", .output("airpods")), ("use the speakers", .output("speakers")), ("play the sound through my laptop speakers", .output("laptop speakers")), ("switch the audio to Hearing Aids", .output("hearing aids")),
+        ("Pause the music.", .media(.pause)), ("pause", .media(.pause)), ("Pause the video", .media(.pause)), ("resume", .media(.play)), ("Next song.", .media(.next)), ("skip this song", .media(.next)), ("go back a song", .media(.previous)),
+        ("what song is this?", .fact(.song)), ("Put this on the left half.", .place(.left, app: nil)), ("move Zen to the right side", .place(.right, app: "zen")), ("snap this window to the left", .place(.left, app: nil)),
+        ("make it full size", .place(.full, app: nil)), ("maximize this window", .place(.full, app: nil)), ("make this fill the screen", .place(.full, app: nil)), ("center it", .place(.center, app: nil)),
+        ("move this to my monitor", .toScreen("monitor", app: nil)), ("move Spotify to the other screen", .toScreen("other", app: "spotify")), ("send this window to my laptop", .toScreen("laptop", app: nil)),
+        ("hide everything else", .hideOthers), ("bring everything back", .unhide), ("show the desktop", .showDesktop),
+        ("What's my battery at?", .fact(.battery)), ("how much battery do I have left", .fact(.battery)), ("what time is it?", .fact(.time)), ("what's the date today", .fact(.date)), ("what wifi am I on", .fact(.wifi)), ("how much storage do I have left?", .fact(.storage)),
+        ("Set a 10 minute timer.", .timer(600, label: nil)), ("set a timer for an hour and a half", .timer(5400, label: nil)), ("set a timer for 1 minute and 30 seconds", .timer(90, label: nil)), ("set a ten-minute timer", .timer(600, label: nil)), ("half hour timer", .timer(1800, label: nil)),
+        ("remind me in 20 minutes to check the oven", .timer(1200, label: "check the oven")), ("cancel the timer", .cancelTimers), ("how much time is left on the timer", .timersLeft),
+        ("take a screenshot", .screenshot(clipboard: false)), ("copy a screenshot to my clipboard", .screenshot(clipboard: true)), ("lock my screen", .lock), ("turn off the display", .displayOff),
+        ("keep my Mac awake for an hour", .awake(3600)), ("keep my Mac awake", .awake(nil)), ("let my mac sleep", .allowSleep), ("open Downloads", .folder("downloads")), ("open my documents folder", .folder("documents")),
+        ("Scroll through it slowly.", .creep(down: true)), ("keep scrolling down this very, very slowly", .creep(down: true)), ("Okay, keep scrolling slowly.", .creep(down: true)), ("scroll up slowly", .creep(down: false)), ("a bit faster", .creepSpeed(1.6)),
+        ("what's 18% of 64?", .answer("18% of 64 is 11.52.")), ("what's 12 times 7", .answer("That's 84.")), ("What is 1,200 divided by 8?", .answer("That's 150.")), ("2 plus 3 times 4", .answer("That's 14.")), ("what's a 20% tip on $45", .answer("20% of $45 is $9.")),
+        ("what's 12 miles in kilometers", .answer("12 miles is 19.31 kilometers.")), ("how many ounces in a pound", .answer("1 pound is 16 ounces.")), ("72 degrees fahrenheit in celsius", .answer("72 degrees Fahrenheit is 22.22 degrees Celsius.")),
+    ]
+    for (t, c) in want { let got = C.parse(t); check(got == c, "instant: \"\(t)\" (\(got.map { "\($0)" } ?? "nil"))") }
+    for t in ["play a song by Drake", "Open Spotify and play a song by Drake", "what's the volume of a sphere with radius 3", "turn on the lights", "what's on my calendar today", "share my screen", "open the screen recording",
+              "move this email to the trash", "put this in a new note", "what's the time in Tokyo", "next", "send the screenshot to Mom", "set a timer on my phone", "remind me tomorrow to call mom", "make this paragraph shorter",
+              "go to my laptop screen", "search for brightness in settings", "make the text bigger", "turn it into a list", "skip the intro", "pause the video and tell me what it says", "Scroll down.", "open Music", "what's 2 of the best restaurants here",
+              "move the file to downloads", "use dark mode colors in the slide", "switch to Zen", "put Zen away", "close the timer tab", "how many people are in this chat", "Can you scroll through the comments?", "back", "copy", "what is this song about", "click on the first video"] where t != "next" {
+        let got = C.parse(t); check(got == nil, "instant: \"\(t)\" goes to the model (\(got.map { "\($0)" } ?? ""))")
+    }
+    check(QuickCommand.parseAll("Pause the music and dim the screen.") == [.system(.media(.pause)), .system(.level(.brightness, .by(-12)))], "instant: two at once")
+    check(QuickCommand.parseAll("Open Zen, and turn the volume down to 20%") == [.openApp("zen"), .system(.level(.volume, .set(20)))], "instant: mixed with opening an app")
+    check(QuickCommand.parseAll("turn down the volume and send Mom a message") == nil, "instant: a real task goes to the model whole")
+    let list = [("MacBook Pro Speakers", true, false, false), ("Kausthub’s AirPods", false, true, false), ("LF27T35", false, false, true)].map { (name: $0.0, builtIn: $0.1, wireless: $0.2, display: $0.3) }
+    check(SystemControls.pick("speakers", from: list) == 0 && SystemControls.pick("airpods", from: list) == 1 && SystemControls.pick("headphones", from: list) == 1 && SystemControls.pick("monitor speakers", from: list) == 2 && SystemControls.pick("headphones", from: [list[0]]) == nil, "instant: which sound device")
+    let a = CGRect(x: 0, y: 30, width: 1000, height: 800)
+    check(SystemControls.rect(.right, in: a, size: .zero) == CGRect(x: 500, y: 30, width: 500, height: 800) && SystemControls.rect(.center, in: a, size: CGSize(width: 400, height: 2000)) == CGRect(x: 300, y: 30, width: 400, height: 800), "instant: window places")
+    check(Agent.problem(["system": "volume 25%"], width: 10, height: 10) == nil && Agent.problem(["system": "make coffee"], width: 10, height: 10) != nil, "instant: the model can use them too")
+}
+
+// Waking by name.
+do {
+    for t in ["Daedalus", "Daedalus.", "Hey Daedalus.", "Heydaedalus.", "Daydaedalus", "Ddalus", "DeeDilus", "Dee-da-lus", "Day da lus.", "\"Daedalus\"", "Wake up, Daedalus.", "Daedalus, wake up."] { check(WakeWord.called(t) == "", "wake: \(t) (\(WakeWord.called(t) ?? "nil"))") }
+    check(WakeWord.called("Daedalus, pause the music.") == "pause the music." && WakeWord.called("Hey Daedalus open Zen") == "open Zen", "wake: with a request")
+    for t in ["", "That was a good day.", "Dallas is nice.", "The deadline is today.", "Dad loves us.", "Did Alice call?", "Day to day sales.", "I read about the myth of Daedalus yesterday and it was great.", "Details.", "It's a dead lead.", "Doodles."] { check(WakeWord.called(t) == nil, "wake: not for \(t) (\(WakeWord.called(t) ?? ""))") }
+    for t in ["You are dismissed.", "You're dismissed", "Okay, you are dismissed.", "Daedalus, you are dismissed.", "You are dismissed, Daedalus.", "Go to sleep."] { check(WakeWord.isDismissal(t), "dismiss: \(t)") }
+    for t in ["The case was dismissed.", "Dismiss the popup.", "When are you dismissed from class?", "Let my Mac go to sleep.", ""] { check(!WakeWord.isDismissal(t), "dismiss: not for \(t)") }
 }
 
 // Deciding whether a turn is you. Scores from a real session: you over music 0.22-0.39, "open Spotify" 0.45, the Mac's own sound under 0.2.

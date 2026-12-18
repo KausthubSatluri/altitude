@@ -53,6 +53,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Altitude listens when you choose Voice so you can talk to it. Speech is transcribed on this Mac.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Altitude turns Bluetooth on or off when you ask it to.</string>
   <key>NSAppleEventsUsageDescription</key><string>Altitude opens and controls apps when you ask it to.</string>
   <key>NSHumanReadableCopyright</key><string>Altitude contributors. Apache-2.0.</string>
 </dict></plist>

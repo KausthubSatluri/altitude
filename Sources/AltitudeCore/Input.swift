@@ -227,8 +227,8 @@ public final class InputDriver: @unchecked Sendable {
     }
 
     /// The largest on-screen window of the app you're working in (global top-left coordinates).
-    public static func frontWindowFrame() -> CGRect? {
-        guard let pid = appInFront()?.processIdentifier else { return nil }
+    public static func frontWindowFrame() -> CGRect? { appInFront().flatMap { windowFrame(pid: $0.processIdentifier) } }
+    public static func windowFrame(pid: pid_t) -> CGRect? {
         let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return wins.compactMap { w -> CGRect? in
             guard (w[kCGWindowLayer as String] as? Int) == 0, (w[kCGWindowOwnerPID as String] as? pid_t) == pid,
@@ -307,6 +307,19 @@ public final class InputDriver: @unchecked Sendable {
             try? await Task.sleep(nanoseconds: 12_000_000)
         }
     }
+
+    /// One small wheel step, for slow continuous scrolling. `points` < 0 scrolls down.
+    /// `phase` as on a trackpad (1 began, 2 moving, 4 ended): scroll-smoothing apps like Mos leave those alone, but turn each
+    /// small wheel step into 55 points or more.
+    public func nudge(at p: CGPoint, _ points: Int, phase: Int64 = 2) {
+        let natural = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["com.apple.swipescrolldirection"] as? Bool ?? true
+        guard !dryRun, let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(natural ? -points : points), wheel2: 0, wheel3: 0) else { return }
+        e.location = p; e.flags = []
+        e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        e.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        e.post(tap: .cghidEventTap)
+    }
+    public static var pointer: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
     public func type(_ text: String) async {
         if let p = agentPoint { onCursor?(p, .type) }

@@ -92,6 +92,9 @@ public final class Agent: @unchecked Sendable {
         input.dryRun = settings.dryRun
     }
 
+    private var creepRate = 60.0   // points a second
+    private var lastCreep: (down: Bool, at: Date)?
+
     public var isRunning: Bool { lock.withLock { loop != nil } }
 
     /// Sends a new instruction, or steers the running task with it.
@@ -100,6 +103,16 @@ public final class Agent: @unchecked Sendable {
         guard !t.isEmpty else { return }
         if QuickCommand.isStop(t) && isRunning {   // "stop" ends the task now, without asking the model
             stop(); emit(.step("quick: stop")); emit(.say("Stopped.")); return
+        }
+        // "Pause the music" while a task runs: done on the side, the task goes on.
+        if isRunning, lock.withLock({ confirmation == nil }), let qs = QuickCommand.parseAll(t), qs.allSatisfy({ if case .system(let c) = $0 { return c.independent } else { return false } }) {
+            Task {
+                for case .system(let c) in qs {
+                    let d = await SystemControls.shared.run(c) ?? "I couldn't do that while working."
+                    emit(.step("quick: \(d) (on the side)")); emit(.say(d)); speaker?.say(d)
+                }
+            }
+            return
         }
         input.ignoreKeysUntil = Date() + 1.5   // the keys that typed this request aren't the user taking over
         lock.withLock {
@@ -160,7 +173,7 @@ public final class Agent: @unchecked Sendable {
         goal = []; actedSteps = 0; verifying = false; verified = false; newTask = true; progress = []; findings = []; recent = []; recentNotes = []; escalate = false; input.clickPid = nil
         plan = ""; feedback = []; badReplies = 0; idleSteps = 0; lastSay = ""
         // Simple commands skip the screenshot and the model.
-        if pending.count == 1, !settings.dryRun, let qs = QuickCommand.parseAll(pending[0]) {
+        while pending.count == 1, !settings.dryRun, let qs = QuickCommand.parseAll(pending[0]) {
             let t0 = Date()
             var did: [String] = []
             for (i, q) in qs.enumerated() {
@@ -168,17 +181,19 @@ public final class Agent: @unchecked Sendable {
                 guard let d = await quick(q) else { break }
                 did.append(d)
             }
-            if !did.isEmpty {
-                let done = did.joined(separator: " ")
+            if did.isEmpty { break }
+            do {
+                let done = did.filter { !$0.isEmpty }.joined(separator: " ")
                 emit(.step(String(format: "quick: %@ in %.2fs", done, Date().timeIntervalSince(t0))))
                 context.append(user: pending[0], reply: "{\"quick\":true}", note: done)
                 say(done)
                 if did.count == qs.count {
                     if lock.withLock({ inbox.isEmpty }) { return }
-                    pending = []
+                    pending = takeInbox()   // something new was said meanwhile: it may be simple too
                 } else {
                     // A part wasn't simple after all: the model does the rest, knowing what's done.
                     feedback.append("Already done by a shortcut: \(done) Do only the rest of the request; don't redo those.")
+                    break
                 }
             }
         }
@@ -262,6 +277,7 @@ public final class Agent: @unchecked Sendable {
         s += """
 
         {"style":{"text":"#hex","background":"#hex","size":15}} (restyles your on-screen replies)
+        {"system":"volume 25%"} sets Mac controls directly and exactly (never drag their sliders or open Control Center for these): "volume 25%", "mute", "brightness 40%" (laptop screen), "keyboard backlight 50%", "turn on dark mode" / "night shift" / "true tone" / "bluetooth", "use the speakers", "pause the music", "next song", "set a timer for 10 minutes", "battery", "what time is it", "take a screenshot". You get the real result back next turn.
         {"confirm":"question"} BEFORE sending a message or email, paying, or permanently deleting. {"remember":"fact about the user's preferences"} (only a lasting preference they state as one, never how to do a single request)
         {"handoff":"what the person should do"} when the next step needs them: signing in, typing a password, a code sent to their phone, a human-verification check, or anything you tried twice without success. You continue after they press Continue.
         How to work:
@@ -549,7 +565,7 @@ public final class Agent: @unchecked Sendable {
     }
 
     static let actionNames = ["press", "screen", "zoom", "open", "click", "double", "right", "move", "drag", "scroll", "path", "window", "type", "key", "hold", "wait",
-                              "label", "arrow", "circle", "checklist", "check", "clear", "style", "confirm", "handoff", "remember"]
+                              "label", "arrow", "circle", "checklist", "check", "clear", "style", "confirm", "handoff", "remember", "system"]
     static let aliases = ["keys": "key", "hotkey": "key", "shortcut": "key", "text": "type", "write": "type",
                           "double_click": "double", "doubleclick": "double", "right_click": "right", "rightclick": "right",
                           "left_click": "click", "sleep": "wait", "launch": "open", "url": "open"]
@@ -601,6 +617,7 @@ public final class Agent: @unchecked Sendable {
             return arr.count == 2 || nums(Array(arr.dropFirst())).count >= 4 ? nil : "window needs [\"App\",x,y,w,h] or [\"App\",screen]"
         case "label", "checklist": return (v as? [Any]).map { $0.count >= 3 && nums(Array($0.prefix(2))).count == 2 } == true ? nil : "\(name) needs [x,y,...]"
         case "check": return nums([v]).isEmpty ? "check needs an index" : nil
+        case "system": return (v as? String).flatMap(SystemCommand.parse) != nil ? nil : "system doesn't know \"\(v)\"; say it like \"volume 25%\", or do it on screen"
         case "confirm", "handoff", "remember": return v is String ? nil : "\(name) needs a string"
         default: return nil
         }
@@ -769,6 +786,12 @@ public final class Agent: @unchecked Sendable {
         else if let q = a["confirm"] as? String { try await ask(q, title: "Waiting for your OK") }
         // The person does this part (a sign-in, a code, a human check), then the task carries on.
         else if let q = a["handoff"] as? String { try await ask(q, title: "Need a hand here") }
+        else if let s = a["system"] as? String {
+            guard let c = SystemCommand.parse(s), c.independent else { return "system can't do \"\(s)\" here; do it on screen" }
+            describe("system \(s)")
+            guard let d = await SystemControls.shared.run(c) else { return "\"\(s)\" isn't available that way; do it on screen" }
+            feedback.append("system \"\(s)\": \(d)")
+        }
         else if let r = a["remember"] as? String { settings.memory.append(r); emit(.remember(r)) }
         else { return "unknown action" }
         return nil
@@ -810,6 +833,19 @@ public final class Agent: @unchecked Sendable {
             guard app.terminate() else { return "\(shown) didn't quit." }
             for _ in 0..<12 where !app.isTerminated { try? await Task.sleep(nanoseconds: 100_000_000) }
             return app.isTerminated ? "Quit \(shown)." : "\(shown) is asking something before it quits."
+        case .system(.creep(let down)): return await creep(down: down)
+        case .system(.creepSpeed(let f)):
+            guard let last = lastCreep, Date().timeIntervalSince(last.at) < 20 else { return nil }
+            creepRate = min(600, max(12, creepRate * f))
+            return await creep(down: last.down, again: true)
+        case .system(.toggle(.wifi, let on)) where on != true:
+            do { try await ask("Turn Wi-Fi off? I can't reach Claude without it, so you'd have to say \"turn on Wi-Fi\" to get me back.", title: "Waiting for your OK") }
+            catch { return "Left Wi-Fi on." }
+            feedback.removeAll { $0.contains("Turn Wi-Fi off?") }
+            return await SystemControls.shared.run(.toggle(.wifi, false))
+        case .system(let c):
+            emit(.action("system \(c)"))
+            return await SystemControls.shared.run(c)
         case .scroll(let dy):
             guard let r = InputDriver.frontWindowFrame() else { return nil }
             emit(.action("scroll \(dy)"))
@@ -823,6 +859,29 @@ public final class Agent: @unchecked Sendable {
             await input.key(combo)
             return done
         }
+    }
+
+    /// Scrolls slowly until "stop", a new request, or you take the mouse (5 minutes at most).
+    private func creep(down: Bool, again: Bool = false) async -> String? {
+        guard let r = InputDriver.frontWindowFrame() else { return nil }
+        let p = CGPoint(x: r.midX, y: r.midY)
+        if !again { creepRate = 60; say("Scrolling slowly. Say stop when you're done.") }
+        emit(.action("scroll slowly \(down ? "down" : "up")"))
+        await input.move(to: p)
+        let until = Date() + 300
+        var owed = 0.0, last = Date()
+        input.nudge(at: p, 0, phase: 1)
+        defer { input.nudge(at: p, 0, phase: 4) }
+        while !Task.isCancelled, Date() < until, lock.withLock({ inbox.isEmpty }) {
+            let now = InputDriver.pointer
+            if hypot(now.x - p.x, now.y - p.y) > 40 { break }
+            owed += creepRate * Date().timeIntervalSince(last); last = Date()
+            let step = Int(owed)
+            if step > 0 { owed -= Double(step); input.nudge(at: p, down ? -step : step) }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        lastCreep = (down, Date())
+        return ""
     }
 
     /// Shows a Continue/Cancel card and waits. Cancel ends the step; afterwards the screen is looked at afresh.

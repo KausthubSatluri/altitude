@@ -24,7 +24,7 @@ public final class Whisper: @unchecked Sendable {
 
     /// 16 kHz mono float samples in, text out. `draft`: faster and a little less exact, for the live transcript only.
     /// The final text always re-reads the whole utterance with beam search; nothing acts on a draft.
-    public func transcribe(_ samples: [Float], draft: Bool = false) -> String {
+    public func transcribe(_ samples: [Float], draft: Bool = false, prompt: String? = nil) -> String {
         lock.lock(); defer { lock.unlock() }
         // Drafts look at the last 28 s (one Whisper window); the final pass reads everything, window by window.
         let samples = draft ? Array(samples.suffix(16000 * 28)) : samples
@@ -42,7 +42,7 @@ public final class Whisper: @unchecked Sendable {
         }
         p.print_progress = false; p.print_realtime = false; p.print_special = false; p.print_timestamps = false
         let rc: Int32 = "en".withCString { lang in
-            Self.style.withCString { prompt in
+            (prompt ?? Self.style).withCString { prompt in
                 p.language = lang
                 if !draft { p.initial_prompt = prompt }   // a punctuated example keeps commas and full stops in the final text
                 return samples.withUnsafeBufferPointer { whisper_full(ctx, p, $0.baseAddress, Int32($0.count)) }
@@ -222,6 +222,9 @@ public final class Listener: @unchecked Sendable {
     public var profile: [Float]?
     /// Voice setup: while set, each finished turn's audio goes here instead of being transcribed and sent.
     public var onEnroll: (@Sendable ([Float]) -> Void)?
+    /// Asleep: while set, the only thing listened for is the wake word. Called with whatever was said after it.
+    /// Nothing else is kept, shown or sent.
+    public var onWake: (@Sendable (String) -> Void)?
     /// A turn dropped because it wasn't your voice (similarity), for the log.
     public var onIgnored: (@Sendable (Float) -> Void)?
     /// Every finished turn's match, and how much of it came from the room (while the Mac plays something), for the log.
@@ -250,7 +253,22 @@ public final class Listener: @unchecked Sendable {
         engine.prepare()
         try engine.start()
         running = true
+        if changes == nil {   // AirPods connected, the Mac woke up...: macOS stops the engine, and a listener that only waits would stay deaf
+            changes = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.restart() }
+            }
+        }
     }
+    private var changes: NSObjectProtocol?
+    deinit { if let changes { NotificationCenter.default.removeObserver(changes) } }
+
+    /// Opens the microphone again after the sound hardware changed.
+    public func restart() {
+        guard running, !engine.isRunning else { return }
+        stop()
+        do { try start(); onRestart?(nil) } catch { onRestart?(error.localizedDescription) }
+    }
+    public var onRestart: (@Sendable (String?) -> Void)?
 
     public func stop() {
         guard running else { return }
@@ -285,6 +303,24 @@ public final class Listener: @unchecked Sendable {
     fileprivate func endTurn() {
         let audio = segment
         if let enroll = onEnroll { reset(); onSpeaking?(false); live?.cancel(); if audio.count > 16000 { enroll(audio) }; return }
+        if let wake = onWake {
+            reset(); onSpeaking?(false)
+            guard audio.count > 16000 * 4 / 10 else { return }
+            // The name is at the start: a long speech needs no more than that to rule it out.
+            let start = audio.count > 16000 * 6 ? Array(audio.prefix(16000 * 4)) : audio
+            guard var rest = WakeWord.called(whisper.transcribe(start, prompt: WakeWord.hint)) else { return }
+            if start.count < audio.count { rest = WakeWord.called(whisper.transcribe(audio, prompt: WakeWord.hint)) ?? rest }
+            // Expecting the name makes Whisper hear it in similar words: listen again without the hint, and let clear ones win.
+            guard !WakeWord.soundsOrdinary(whisper.transcribe(start, prompt: "")) else { return }
+            // A short name says little about whose voice it is: only refuse one that clearly isn't yours.
+            if let vp = voice, let p = profile, let e = vp.embed(VoicePrint.voiced(audio)) {
+                let sim = VoicePrint.similarity(e, p)
+                onJudged?(sim, nil)
+                if sim < VoicePrint.reject { onIgnored?(sim); return }
+            }
+            wake(rest)
+            return
+        }
         // The whole turn is judged at once: far more reliable than any single 1.5 s piece.
         var unsure: Float?
         if let vp = voice, let p = profile, Double(audio.count) / 16000 >= VoicePrint.minSeconds, let e = vp.embed(VoicePrint.voiced(audio)) {
@@ -345,7 +381,7 @@ public final class Listener: @unchecked Sendable {
         if rms > threshold {
             if !speaking {
                 speaking = true; onSpeaking?(true)
-                live?.begin(); live?.append(segment)   // segment holds the ~0.5 s pre-roll
+                if onWake == nil { live?.begin(); live?.append(segment) }   // segment holds the ~0.5 s pre-roll
             }
             quietSamples = 0
         } else {
@@ -354,11 +390,11 @@ public final class Listener: @unchecked Sendable {
         }
         if speaking {
             segment += samples
-            live?.append(samples)
+            if onWake == nil { live?.append(samples) }
             if checkVoice() { return }
             if Double(quietSamples) / 16000 >= Self.endOfTurn(after: lastDraft, base: silence) || segment.count > Self.maxTurn { endTurn() }
             // First draft after 1.2 s: shorter clips make Whisper repeat itself ("open my, open my").
-            else if live == nil, !partialBusy, segment.count >= 19200, segment.count - partialAt >= 16000 * 7 / 10 {
+            else if live == nil, onWake == nil, !partialBusy, segment.count >= 19200, segment.count - partialAt >= 16000 * 7 / 10 {
                 // Live transcript: re-read the turn so far off the capture queue; a stale result is dropped. It also
                 // tells the end-of-turn check whether your words so far trail off.
                 partialBusy = true; partialAt = segment.count

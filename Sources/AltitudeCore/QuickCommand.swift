@@ -9,6 +9,7 @@ public enum QuickCommand: Equatable, Sendable {
     case quit(String, exact: Bool)       // "close X" only quits an app named exactly X
     case key(String, done: String, browserOnly: Bool)
     case missionControl
+    case system(SystemCommand)           // volume, music, windows, timers, quick answers...
     case scroll(Int)                     // dy as the model uses it: negative scrolls down
 
     /// Small talk that often comes before a request ("I see. Go back to Messages."): skipped.
@@ -46,7 +47,7 @@ public enum QuickCommand: Equatable, Sendable {
         var changed = true
         while changed {
             changed = false
-            for p in ["hey altitude ", "altitude ", "okay ", "ok ", "please ", "can you ", "could you ", "would you ", "will you ", "go ahead and ", "just ", "now ",
+            for p in ["hey altitude ", "altitude ", "hey daedalus ", "daedalus ", "okay ", "ok ", "please ", "can you ", "could you ", "would you ", "will you ", "go ahead and ", "just ", "now ",
                       "i see ", "alright ", "all right ", "so ", "uh ", "um ", "hmm ", "wait ", "interesting ", "cool ", "great ", "nice ", "yeah ", "perfect ", "oh ", "and "]
             where t.hasPrefix(p) { t.removeFirst(p.count); changed = true }
             for s in [" please", " for me", " now", " thanks", " thank you"] where t.hasSuffix(s) { t.removeLast(s.count); changed = true }
@@ -56,6 +57,7 @@ public enum QuickCommand: Equatable, Sendable {
 
     /// Every part of a request when each one is simple ("Okay, close this tab and go back to Messages"), else nil.
     public static func parseAll(_ text: String) -> [QuickCommand]? {
+        if let s = SystemCommand.parse(text) { return [.system(s)] }   // whole first: "a timer for 1 minute and 30 seconds"
         var t = " " + text.replacingOccurrences(of: "’", with: "'") + " "
         for sep in [", and then ", " and then ", ", then ", " then ", ", and ", " and ", ". ", "! ", "? ", "; "] {
             t = t.replacingOccurrences(of: sep, with: " \u{1F} ", options: .caseInsensitive)
@@ -83,6 +85,7 @@ public enum QuickCommand: Equatable, Sendable {
     public static func parse(_ text: String) -> QuickCommand? {
         let t = normalize(text)
         guard !t.isEmpty, t.count <= 60 else { return nil }
+        if let s = SystemCommand.parse(text) { return .system(s) }
         for k in keys where k.phrases.contains(t) { return .key(k.combo, done: k.done, browserOnly: k.browser) }
         if ["mission control", "show mission control", "open mission control", "show me mission control", "show all windows",
             "show me all windows", "show all my windows", "show me all my windows"].contains(t) { return .missionControl }

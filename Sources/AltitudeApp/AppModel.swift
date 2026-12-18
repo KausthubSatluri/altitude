@@ -75,7 +75,12 @@ final class AppModel: ObservableObject {
         agent?.input.speed = settings.actionSpeed
         VoicePrint.threshold = Float(settings.voiceMatch)
         if voiceSetup == nil { listener?.voice = settings.onlyMyVoice ? voicePrint : nil }
+        if asleep, !settings.wakeByName { asleep = false; releaseVoice(); log("asleep: not listening") }
+        else if !asleep, settings.wakeByName, ready { sleepUntilCalled() }
     }
+    private var ready = false
+    /// The app has finished launching.
+    func launched(_ args: [String]) { ready = args.count <= 1 || args.contains("--asleep"); if ready { sleepUntilCalled() } }
 
     // MARK: Only your voice
 
@@ -217,6 +222,7 @@ final class AppModel: ObservableObject {
     func send(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        if WakeWord.isDismissal(t) { dismiss(); return }
         if confirmQuestion != nil { confirmQuestion = nil }
         unloadTTS?.cancel()
         if settings.speakReplies && !Kokoro.installed && downloads["kokoro"] == nil {
@@ -242,6 +248,56 @@ final class AppModel: ObservableObject {
 
     func clearDrawings() { withAnimation(.easeOut(duration: 0.2)) { annotations.removeAll() } }
     func remove(_ a: Annotation) { withAnimation(.easeOut(duration: 0.2)) { annotations.removeAll { $0.id == a.id } } }
+
+    // MARK: Asleep: waiting for the name
+
+    /// Closed, but a small listener waits for "Daedalus". The large speech model, the spare Claude process and the voice are unloaded.
+    @Published var asleep = false
+
+    func sleepUntilCalled() {
+        guard settings.wakeByName, !voiceMode, !overlayVisible, voiceSetup == nil,
+              AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        unloadVoice?.cancel(); unloadTTS?.cancel()
+        parakeet = nil; speaker.unload()
+        CLIModel.Pool.shared.drain()
+        do {
+            let use = expectedWhisper
+            if whisper == nil || whisperID != use.id {
+                listener?.stop(); listener = nil
+                whisper = try Whisper(model: Whisper.modelURL(use.id)); whisperID = use.id
+            }
+            let l = listener ?? Listener(whisper: whisper!)
+            l.parakeet = nil; l.live = nil; l.silence = 0.5
+            loadVoicePrint()
+            l.profile = VoicePrint.loadProfile()
+            l.voice = settings.onlyMyVoice ? voicePrint : nil
+            l.onText = nil; l.onPartial = nil; l.onLevel = nil; l.onSpeaking = nil; l.onJudged = nil
+            l.onIgnored = nil   // a video playing all day shouldn't fill the log
+            l.onRestart = { why in Task { @MainActor in self.log("voice: microphone reopened" + (why.map { " failed: \($0)" } ?? "")) } }
+            l.onWake = { rest in Task { @MainActor in self.wake(rest) } }
+            try l.start()
+            listener = l; asleep = true
+            watchMacSound()
+            log("asleep: waiting for \"\(WakeWord.name)\"")
+        } catch { log("asleep: can't listen (\(error.localizedDescription))") }
+    }
+
+    private func wake(_ rest: String) {
+        guard asleep else { return }
+        log("woken by name" + (rest.isEmpty ? "" : ", with a request"))
+        NSSound(named: "Tink")?.play()
+        OverlayController.shared.show(listen: false)
+        if !voiceMode { startListening() }
+        if !rest.isEmpty { hear(rest, final: true); send(rest) }
+    }
+
+    /// "You are dismissed": stop everything, close, and wait to be called.
+    func dismiss() {
+        log("dismissed")
+        agent.stop()
+        for w in NSApp.windows where w.isVisible && w.styleMask.contains(.titled) { w.close() }
+        if OverlayController.shared.isVisible { OverlayController.shared.hide() } else { overlayClosed() }
+    }
 
     // MARK: Voice (Cmd+D toggles)
 
@@ -281,6 +337,8 @@ final class AppModel: ObservableObject {
                         self.log("voice: speech model loaded from \(Whisper.modelURL(use.id).path)")
                     }
                     let l = self.listener ?? Listener(whisper: self.whisper!)
+                    l.onWake = nil; l.silence = Listener.defaultSilence; self.asleep = false
+                    l.onRestart = { why in Task { @MainActor in self.log("voice: microphone reopened" + (why.map { " failed: \($0)" } ?? "")) } }
                     // Local SkyDive: the speech engine picked in Settings > Voice.
                     switch engine {
                     case .parakeet:
@@ -327,7 +385,7 @@ final class AppModel: ObservableObject {
     }
 
     private func checkMacSound() {
-        let wanted = voiceMode && settings.removeMacSound
+        let wanted = (voiceMode || asleep) && settings.removeMacSound
         if wanted, SystemAudio.somethingPlaying { lastPlaying = Date() }
         let on = wanted && Date().timeIntervalSince(lastPlaying) < 10
         if on, macSound == nil, Date() >= macSoundRetry {
@@ -347,7 +405,7 @@ final class AppModel: ObservableObject {
                 }
             }
         } else if !on, macSound != nil { dropMacSound() }
-        if !voiceMode { macSoundTimer?.invalidate(); macSoundTimer = nil }
+        if !voiceMode && !asleep { macSoundTimer?.invalidate(); macSoundTimer = nil }
     }
 
     private func dropMacSound() { listener?.removeEcho(false); macSound?.stop(); macSound = nil }
@@ -438,6 +496,7 @@ final class AppModel: ObservableObject {
     /// Called when the overlay closes: stop listening so the mic and CPU go idle.
     func overlayClosed() {
         if voiceMode { stopListening() }
+        defer { sleepUntilCalled() }
         agent.endSession()   // a new session starts fresh; only remembered preferences carry over
         withAnimation(Motion.quick) { working = false; status = "Ready"; title = nil; heard = ""; replies = []; replySize = 15; textColor = .white; labelBackground = .clear }
         overlayVisible = false

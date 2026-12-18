@@ -109,6 +109,8 @@ public struct Settings: Codable, Sendable {
     public var dryRun: Bool = false
     /// Only your voice: ignore speech that doesn't match your enrolled voice (videos, music, other people).
     public var onlyMyVoice: Bool = true
+    /// While closed, keep listening for "Daedalus" (and nothing else) to open again.
+    public var wakeByName: Bool = true
     /// Subtract what this Mac is playing from the microphone, so you're heard over a video.
     public var removeMacSound: Bool = true
     /// How closely a turn must match your voice, 0–1. Higher ignores more; too high may ignore you.
@@ -155,7 +157,7 @@ extension Settings {
         maxSteps = v("maxSteps", maxSteps); if maxSteps == 40 { maxSteps = 200 }
         screenshotWidth = v("screenshotWidth", screenshotWidth)
         historyTurns = v("historyTurns", historyTurns); contextBudgetTokens = v("contextBudgetTokens", contextBudgetTokens)
-        dryRun = v("dryRun", dryRun); onlyMyVoice = v("onlyMyVoice", onlyMyVoice); removeMacSound = v("removeMacSound", removeMacSound); voiceMatch = v("voiceMatch", voiceMatch)
+        dryRun = v("dryRun", dryRun); onlyMyVoice = v("onlyMyVoice", onlyMyVoice); wakeByName = v("wakeByName", wakeByName); removeMacSound = v("removeMacSound", removeMacSound); voiceMatch = v("voiceMatch", voiceMatch)
         // Migrate old files: drop removed providers, add new presets, keep the user's edits to existing ones.
         let saved = providers.filter { $0.id != "dexter" }
         providers = ProviderConfig.presets.map { preset in saved.first { $0.id == preset.id } ?? preset }

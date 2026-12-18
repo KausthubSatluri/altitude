@@ -65,12 +65,21 @@ struct WindowCommands: Commands {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
+    /// Closing the windows ("You are dismissed") leaves it waiting for its name.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let start = ProcessInfo.processInfo.environment["ALTITUDE_LAUNCH_T0"].flatMap(Double.init)
         MainActor.assumeIsolated {
             OverlayController.shared.setUp()
             AnnotationController.shared.setUp()
             AppModel.shared.registerHotKey()
+            AppModel.shared.launched(CommandLine.arguments)
+            SystemControls.shared.onAlert = { text in Task { @MainActor in
+                AppModel.shared.log("timer: \(text)")
+                OverlayController.shared.show(listen: false); AppModel.shared.show(reply: text)
+                for i in 0..<3 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.2) { NSSound(named: "Glass")?.play() } }
+            } }
             DispatchQueue.global(qos: .utility).async { UIElements.refreshMenuOwners() }
             if CommandLine.arguments.contains("--overlay") { OverlayController.shared.show(listen: CommandLine.arguments.contains("--listen")) }
             let args0 = CommandLine.arguments
@@ -157,6 +166,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     log += UIElements.menuExtras(area: .infinite).map { "\($0.label) \(Int($0.center.x)),\(Int($0.center.y))" }.joined(separator: "; ")
                     try? log.write(toFile: out, atomically: true, encoding: .utf8); exit(0)
                 }
+            }
+            // `--quick "volume 20%;mute;wait 2" <file>`: run instant commands one after another and write what each said.
+            if let i = args0.firstIndex(of: "--quick"), i + 2 < args0.count {
+                let list = args0[i + 1].split(separator: ";").map(String.init), out = args0[i + 2]
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    var log = ""
+                    for p in list {
+                        if p.hasPrefix("wait "), let s = Double(p.dropFirst(5)) { try? await Task.sleep(for: .seconds(s)); continue }
+                        guard let c = SystemCommand.parse(p) else { log += "\(p) -> not instant\n"; continue }
+                        let t = Date(), r = await SystemControls.shared.run(c)
+                        log += String(format: "%@ -> %@ (%.2fs)\n", p, r ?? "nil: the model does it", Date().timeIntervalSince(t))
+                        try? log.write(toFile: out, atomically: true, encoding: .utf8)
+                    }
+                    try? (log + "end\n").write(toFile: out, atomically: true, encoding: .utf8); exit(0)
+                }
+                return
             }
             // `--ax-dump <file>`: write the element list the model would get (front app, pointer's display) and quit.
             if let i = args0.firstIndex(of: "--ax-dump"), i + 1 < args0.count {

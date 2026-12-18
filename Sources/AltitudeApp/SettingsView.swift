@@ -189,6 +189,8 @@ struct VoiceSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
+                Toggle("Wake up when I say \u{201C}Daedalus\u{201D}", isOn: $model.settings.wakeByName)
+                    .help("While closed, a small listener waits for the name; nothing else is kept or sent. Say \u{201C}You are dismissed\u{201D} to close.")
                 Toggle("Remove this Mac's own sound from the microphone", isOn: $model.settings.removeMacSound)
                 Toggle("Only listen to my voice", isOn: $model.settings.onlyMyVoice)
                 if let p = model.downloads["voiceprint"] {
