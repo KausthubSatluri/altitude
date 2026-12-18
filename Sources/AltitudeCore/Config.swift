@@ -49,6 +49,11 @@ public struct ProviderConfig: Codable, Hashable, Identifiable, Sendable {
         return nil
     }
 
+    /// Gemini vision models are trained on 0–1000 normalized coordinates; speaking their native scale avoids pixel-offset misses.
+    public var usesNormalizedCoords: Bool {
+        kind == .gemini || (kind == .antigravity && !model.lowercased().contains("claude"))
+    }
+
     public static let presets: [ProviderConfig] = [
         .init(id: "claude-code", name: "Claude Code CLI", kind: .claudeCode, baseURL: "", model: "haiku"),
         .init(id: "antigravity", name: "Antigravity CLI", kind: .antigravity, baseURL: "", model: "gemini-4-hydrogen-low"),

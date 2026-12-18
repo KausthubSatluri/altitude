@@ -55,7 +55,14 @@ public enum UIElements {
             for w in (attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] where !windows.contains(where: { CFEqual($0, w) }) { windows.append(w) }
             for w in windows.prefix(3) {
                 guard let f = frame(w), f.intersects(area) else { continue }
-                walk(w, visible: f.intersection(area), into: &out, max: maxCount * 3, deadline: deadline)
+                let vis = f.intersection(area)
+                // Walk the frontmost web/dialog container first (e.g. a floating link preview or modal over Gmail)
+                // so its buttons and links aren't crowded out by the underlying page before the element cap hits.
+                for front in frontContainers(in: app, window: w, visible: vis) {
+                    walk(front, visible: vis, into: &out, max: maxCount * 2, deadline: deadline)
+                    if out.count >= maxCount * 2 || Date() > deadline { break }
+                }
+                walk(w, visible: vis, into: &out, max: maxCount * 3, deadline: deadline)
                 if out.count >= maxCount * 3 || Date() > deadline { break }
             }
         }
@@ -128,6 +135,42 @@ public enum UIElements {
         if enabled.contains(pid) { return }; enabled.insert(pid)
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    }
+
+    /// Finds the topmost interactive container (a floating preview's AXWebArea, modal AXDialog, AXSheet, or AXPopover)
+    /// by hit-testing the window's visible center and checking the focused element.
+    static func frontContainers(in app: AXUIElement, window: AXUIElement, visible: CGRect) -> [AXUIElement] {
+        var seeds: [AXUIElement] = []
+        let probePoints = [
+            CGPoint(x: visible.midX, y: visible.midY),
+            CGPoint(x: visible.midX, y: visible.minY + visible.height * 0.35),
+        ]
+        for p in probePoints {
+            var hit: AXUIElement?
+            if AXUIElementCopyElementAtPosition(app, Float(p.x), Float(p.y), &hit) == .success, let hit {
+                seeds.append(hit)
+            }
+        }
+        if let focused = attr(app, kAXFocusedUIElementAttribute) { seeds.append(focused as! AXUIElement) }
+        var roots: [AXUIElement] = []
+        let targets: Set<String> = ["AXWebArea", "AXDialog", "AXSheet", "AXPopover"]
+        for seed in seeds {
+            var cur: AXUIElement? = seed
+            for _ in 0..<25 {
+                guard let el = cur else { break }
+                let role = (attr(el, kAXRoleAttribute) as? String) ?? ""
+                if role == "AXWindow" || role == "AXApplication" { break }
+                if targets.contains(role) {
+                    if !roots.contains(where: { CFEqual($0, el) }) { roots.append(el) }
+                    break
+                }
+                cur = attr(el, kAXParentAttribute).map { $0 as! AXUIElement }
+            }
+        }
+        if let sheets = attr(window, "AXSheets") as? [AXUIElement] {
+            for s in sheets where !roots.contains(where: { CFEqual($0, s) }) { roots.append(s) }
+        }
+        return roots
     }
 
     static func walk(_ root: AXUIElement, visible: CGRect, into out: inout [UIElement], max: Int, deadline: Date) {

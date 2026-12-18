@@ -341,18 +341,25 @@ public final class InputDriver: @unchecked Sendable {
         if let p = agentPoint { onCursor?(p, .type) }
         guard !dryRun else { return }
         // Chunked unicode typing: one event pair per chunk unless a per-key delay is wanted.
+        // Line breaks use shift+return so multi-line drafts never accidentally send a chat message or submit a form.
         let chunk = speed.keyDelay == 0 ? 16 : 1
-        var units = Array(text.utf16)[...]
-        while !units.isEmpty {
-            let part = Array(units.prefix(chunk)); units = units.dropFirst(chunk)
-            if part == [10] || part == [13] { await key("return"); continue }
-            for down in [true, false] {
-                guard let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
-                e.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
-                e.flags = []   // a fresh event can inherit modifiers from the last combo (cmd+end), turning letters into shortcuts
-                postKey(e)
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
+        for (idx, line) in lines.enumerated() {
+            if idx > 0 {
+                await key("shift+return")
+                if speed.keyDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(speed.keyDelay * 1e9)) }
             }
-            if speed.keyDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(speed.keyDelay * 1e9)) }
+            var units = Array(line.utf16)[...]
+            while !units.isEmpty {
+                let part = Array(units.prefix(chunk)); units = units.dropFirst(chunk)
+                for down in [true, false] {
+                    guard let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
+                    e.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
+                    e.flags = []   // a fresh event can inherit modifiers from the last combo (cmd+end), turning letters into shortcuts
+                    postKey(e)
+                }
+                if speed.keyDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(speed.keyDelay * 1e9)) }
+            }
         }
     }
 

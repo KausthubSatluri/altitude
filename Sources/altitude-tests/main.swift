@@ -380,6 +380,14 @@ do {
     let aErr = CLIModel.acpEvent(["id": 4, "error": ["message": "login required"]], promptID: 4, &u4, &t4, &f4)
     check(aErr.done && f4 == "login required", "antigravity acp error surfaces")
     check(ProviderKind.antigravity.isCLI && !ProviderKind.gemini.isCLI && ProviderConfig.presets.contains { $0.id == "antigravity" && $0.kind == .antigravity }, "antigravity preset present")
+    let fNorm = Frame(jpeg: Data(), pixelSize: CGSize(width: 1512, height: 850), screenSize: CGSize(width: 1920, height: 1080), hash: 0, capturedAt: Date(), origin: CGPoint(x: 1800, y: 0))
+    let pNorm = fNorm.toScreenNormalized(300, 553)
+    check(abs(pNorm.x - (1800 + 576)) < 0.5 && abs(pNorm.y - 597.24) < 0.5, "normalized 0-1000 coords map cleanly to screen points")
+    check(ProviderConfig(id: "a", name: "A", kind: .antigravity, baseURL: "", model: "gemini-4-neon-low").usesNormalizedCoords
+          && ProviderConfig(id: "g", name: "G", kind: .gemini, baseURL: "", model: "gemini-3-flash").usesNormalizedCoords
+          && !ProviderConfig(id: "ac", name: "AC", kind: .antigravity, baseURL: "", model: "claude-opus-5-5-low").usesNormalizedCoords
+          && !ProviderConfig(id: "c", name: "C", kind: .claudeCode, baseURL: "", model: "opus").usesNormalizedCoords,
+          "only Gemini models use 0-1000 normalized coordinates")
 }
 
 // "Screen unchanged" must notice small changes, e.g. two new digits on a calculator.

@@ -250,13 +250,17 @@ public final class Agent: @unchecked Sendable {
     // MARK: Planner mode
 
     var systemPrompt: String {
+        let norm = settings.active.usesNormalizedCoords
+        let coordLine = norm
+            ? "Coordinates are 0–1000 normalized (0,0 is top-left of this screenshot; 1000,1000 is bottom-right). One action per object:"
+            : "Coordinates are pixels of this screenshot (its size is given each turn). One action per object:"
         var s = """
         You are Daedalus. You see the user's Mac in a screenshot each turn and operate it with mouse and keyboard actions, working alongside them.
         Speed matters: answer immediately without deliberating; think as little as possible.
         The user speaks; a pause can split one sentence into messages joined by " / ": read them together as one request.
         Reply with ONE JSON object and nothing else, keys in this order:
         {"status":"2-4 word title of the whole task, the same every turn (e.g. Mow the lawn)","seen":"what the screenshot shows about your last actions' result, max 15 words","plan":"first turn of a multi-step task only: the steps, short, separated by ;","say":"usually empty: only a start line for a long task, an answer, a question or the final result (spoken aloud)","actions":[...],"note":"what you did this turn, max 12 words","found":"only when you read facts a later step needs (names, prices, ratings, dates, addresses): those facts, short; otherwise omit","done":true|false}
-        Coordinates are pixels of this screenshot (its size is given each turn). One action per object:
+        \(coordLine)
         {"press":n} clicks UI element n from the list given each turn (buttons, links, fields, tabs, menu bar icons by app name): exact, so prefer it whenever your target is listed; use x,y clicks for anything not listed.
         {"click":[x,y]} {"double":[x,y]} {"right":[x,y]} {"move":[x,y]} {"drag":[x1,y1,x2,y2]} {"scroll":[x,y,dy]} (at a point over the content; dy<0 scrolls down; -10 is about half a screen, -20 a full screen; to jump to the top or bottom use cmd+up / cmd+down)
         {"quit":"App name"} quits exactly that app and checks it's gone, wherever its window is (never use cmd+q; several in one reply are fine; for Finder it closes the windows). {"select":"exact words"} selects those words in the text field you're typing in (["words",2] for the 2nd match); then {"type":"new words"} replaces them.
@@ -352,14 +356,16 @@ public final class Agent: @unchecked Sendable {
         if verifying && newMessages.isEmpty {
             text += "\nYou said the task is done. Compare this screenshot and what you did with every part of the task. Some finished work leaves nothing to see (a closed tab, a sent message): that counts as done. Only if a part is clearly unfinished or wrong (a game still in progress, items left, the wrong text selected) keep going with done=false, and never start the task over; otherwise done=true."
         }
-        let w = Double(frame.pixelSize.width), h = Double(frame.pixelSize.height)
-        text += "\n(\(Screen.focusSummary()); screenshot \(Int(w))x\(Int(h))"
+        let norm = settings.active.usesNormalizedCoords
+        let w = norm ? 1000.0 : Double(frame.pixelSize.width), h = norm ? 1000.0 : Double(frame.pixelSize.height)
+        text += "\n(\(Screen.focusSummary()); screenshot \(Int(frame.pixelSize.width))x\(Int(frame.pixelSize.height))"
+        if norm { text += "; coordinates 0..1000" }
         text += unchanged ? "; screen unchanged since your last step)" : ")"
         if inMissionControl { text += "\nMission Control is OPEN (showing scaled-down window thumbnails). Click a window thumbnail to open it and leave Mission Control, use {\"open\":\"App name\"} to exit Mission Control and open an app, use {\"quit\":\"App name\"} to quit an app, or press escape to close Mission Control." }
         if zoom != nil { text += "\nThis screenshot is the ZOOMED area you asked for, sharper; use coordinates in this image as usual. The next step shows the whole screen again." }
         if !elements.isEmpty {
-            let sx = Double(frame.pixelSize.width) / Double(frame.screenSize.width), sy = Double(frame.pixelSize.height) / Double(frame.screenSize.height)
-            text += "\nUI elements here (click one exactly with {\"press\":n}; (x,y) are this screenshot's pixels): " + elements.enumerated().map { n, e in
+            let sx = w / Double(frame.screenSize.width), sy = h / Double(frame.screenSize.height)
+            text += "\nUI elements here (click one exactly with {\"press\":n}; (x,y) are \(norm ? "0..1000 normalized" : "this screenshot's pixels")): " + elements.enumerated().map { n, e in
                 "\(n + 1) \(e.role) \"\(e.label)\" (\(Int((e.center.x - frame.origin.x) * sx)),\(Int((e.center.y - frame.origin.y) * sy)))"
                     + (e.role == "slider" ? " track x \(Int((e.frame.minX - frame.origin.x) * sx))-\(Int((e.frame.maxX - frame.origin.x) * sx))" : "")
             }.joined(separator: "; ")
@@ -409,7 +415,7 @@ public final class Agent: @unchecked Sendable {
         if zoom == nil { lastFull = frame }
         // Looking at a zoomed part, it often gives positions from the whole screenshot it saw just before: use that one then.
         else if review.invalid, let full = lastFull, full.displayID == frame.displayID {
-            let again = Self.review(reply, width: Double(full.pixelSize.width), height: Double(full.pixelSize.height))
+            let again = Self.review(reply, width: norm ? 1000 : Double(full.pixelSize.width), height: norm ? 1000 : Double(full.pixelSize.height))
             if again.problem == nil { review = again; actFrame = full }
         }
         if let problem = review.problem {
@@ -459,7 +465,7 @@ public final class Agent: @unchecked Sendable {
             if a["type"] != nil, i > 0, let prev = Optional(review.actions[i - 1]), prev["press"] != nil || prev["click"] != nil {
                 try await Task.sleep(nanoseconds: 250_000_000)   // a field clicked a moment ago isn't focused yet: text went nowhere
             }
-            if let err = try await perform(a, frame: actFrame) {
+            if let err = try await perform(a, frame: actFrame, normalized: norm) {
                 failed.append("action \(i + 1) \(Self.compactJSON(a, fallback: "")): \(err)")
                 // The rest counted on this one: "open Find My" failed, and the cmd+q after it quit Claude.
                 if i < review.actions.count - 1 { feedback.append("The actions after the failed one were NOT run.") }
@@ -696,7 +702,7 @@ public final class Agent: @unchecked Sendable {
     func nums(_ v: Any?) -> [Double] { Self.nums(v) }
 
     /// Executes one checked action. Returns what went wrong, or nil if it was played.
-    func perform(_ a: [String: Any], frame: Frame) async throws -> String? {
+    func perform(_ a: [String: Any], frame: Frame, normalized: Bool = false) async throws -> String? {
         if await input.yieldToUser(cancelled: { Task.isCancelled }) { status("Resuming", speak: false) }
         try Task.checkCancellation()
         // With Daedalus itself in front, a first click into another app only activates it: hand over focus first.
@@ -704,8 +710,9 @@ public final class Agent: @unchecked Sendable {
            await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }) {
             _ = await input.agentKeyTarget()
         }
-        let pt = { (x: Double, y: Double) in frame.toScreen(x, y) }
-        let scale = frame.screenSize.width / max(1, frame.pixelSize.width)
+        let pt = { (x: Double, y: Double) in normalized ? frame.toScreenNormalized(x, y) : frame.toScreen(x, y) }
+        let scaleX = frame.screenSize.width / (normalized ? 1000 : max(1, frame.pixelSize.width))
+        let scaleY = frame.screenSize.height / (normalized ? 1000 : max(1, frame.pixelSize.height))
         func describe(_ s: String) { emit(.action(s)) }
         if let v = a["click"] { let n = nums(v); guard n.count >= 2 else { return "bad arguments" }; describe("click"); await input.click(pt(n[0], n[1])) }
         else if let v = a["double"] { let n = nums(v); guard n.count >= 2 else { return "bad arguments" }; describe("double click"); await input.click(pt(n[0], n[1]), count: 2) }
@@ -757,7 +764,7 @@ public final class Agent: @unchecked Sendable {
         }
         else if let v = a["window"] as? [Any], let app = v.first as? String {
             let n = nums(Array(v.dropFirst())); guard n.count >= 4 else { return "bad arguments" }; describe("arrange \(app)")
-            return InputDriver.placeWindow(app: app, frame: CGRect(origin: pt(n[0], n[1]), size: CGSize(width: n[2] * scale, height: n[3] * scale)))
+            return InputDriver.placeWindow(app: app, frame: CGRect(origin: pt(n[0], n[1]), size: CGSize(width: n[2] * scaleX, height: n[3] * scaleY)))
                 ? nil : "no open window of \(app) that can be moved"
         }
         else if var o = a["open"] as? String {
@@ -826,7 +833,7 @@ public final class Agent: @unchecked Sendable {
             annotate(.label, [pt(n[0], n[1])], text: "\(v[2])")
         }
         else if let v = a["arrow"] { let n = nums(v); guard n.count >= 4 else { return "bad arguments" }; annotate(.arrow, [pt(n[0], n[1]), pt(n[2], n[3])]) }
-        else if let v = a["circle"] { let n = nums(v); guard n.count >= 3 else { return "bad arguments" }; annotate(.circle, [pt(n[0], n[1])], radius: n[2] * scale) }
+        else if let v = a["circle"] { let n = nums(v); guard n.count >= 3 else { return "bad arguments" }; annotate(.circle, [pt(n[0], n[1])], radius: n[2] * scaleX) }
         else if let v = a["checklist"] as? [Any], v.count >= 3 {
             let n = nums(Array(v.prefix(2))); guard n.count == 2 else { return "bad arguments" }
             annotate(.checklist, [pt(n[0], n[1])], items: (v[2] as? [Any])?.map { "\($0)" } ?? [])

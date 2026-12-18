@@ -23,6 +23,11 @@ public struct Frame: Sendable {
     public func toScreen(_ x: Double, _ y: Double) -> CGPoint {
         CGPoint(x: origin.x + x * screenSize.width / pixelSize.width, y: origin.y + y * screenSize.height / pixelSize.height)
     }
+
+    /// Maps 0–1000 normalized coordinates (Gemini's native space) back to global screen points.
+    public func toScreenNormalized(_ x: Double, _ y: Double) -> CGPoint {
+        CGPoint(x: origin.x + x * screenSize.width / 1000, y: origin.y + y * screenSize.height / 1000)
+    }
 }
 
 public enum Screen {
