@@ -337,6 +337,7 @@ public final class Agent: @unchecked Sendable {
             let sx = Double(frame.pixelSize.width) / Double(frame.screenSize.width), sy = Double(frame.pixelSize.height) / Double(frame.screenSize.height)
             text += "\nUI elements here (click one exactly with {\"press\":n}; (x,y) are this screenshot's pixels): " + elements.enumerated().map { n, e in
                 "\(n + 1) \(e.role) \"\(e.label)\" (\(Int((e.center.x - frame.origin.x) * sx)),\(Int((e.center.y - frame.origin.y) * sy)))"
+                    + (e.role == "slider" ? " track x \(Int((e.frame.minX - frame.origin.x) * sx))-\(Int((e.frame.maxX - frame.origin.x) * sx))" : "")
             }.joined(separator: "; ")
         }
         let screens = Screen.displays()

@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             OverlayController.shared.setUp()
             AnnotationController.shared.setUp()
             AppModel.shared.registerHotKey()
+            DispatchQueue.global(qos: .utility).async { UIElements.refreshMenuOwners() }
             if CommandLine.arguments.contains("--overlay") { OverlayController.shared.show(listen: CommandLine.arguments.contains("--listen")) }
             let args0 = CommandLine.arguments
             if args0.contains("--demo") { OverlayController.shared.show(); AppModel.shared.demo() }
@@ -137,6 +138,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                     let text = UIElements.find(text: want, app: InputDriver.appInFront()?.processIdentifier)
                     try? text.write(toFile: out, atomically: true, encoding: .utf8); exit(0)
+                }
+            }
+            // `--ax-loop <file>` (with --overlay): read the elements as a task does, 8 times, in the background.
+            if let i = args0.firstIndex(of: "--ax-loop"), i + 1 < args0.count {
+                let out = args0[i + 1]
+                Task.detached {
+                    var log = ""
+                    for _ in 0..<8 {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        let area = CGDisplayBounds(Screen.displayID())
+                        let pid = InputDriver.appShowing(in: area) ?? InputDriver.appInFront()?.processIdentifier
+                        let t0 = Date()
+                        let list = UIElements.collect(app: pid, area: area), n = list.count, t1 = Date()
+                        log += String(format: "collect %d in %.3fs", n, t1.timeIntervalSince(t0))
+                        log += "\n"
+                    }
+                    log += UIElements.menuExtras(area: .infinite).map { "\($0.label) \(Int($0.center.x)),\(Int($0.center.y))" }.joined(separator: "; ")
+                    try? log.write(toFile: out, atomically: true, encoding: .utf8); exit(0)
                 }
             }
             // `--ax-dump <file>`: write the element list the model would get (front app, pointer's display) and quit.

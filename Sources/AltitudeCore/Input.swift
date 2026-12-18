@@ -102,10 +102,20 @@ public final class InputDriver: @unchecked Sendable {
         }
         onCursor?(p, right ? .rightClick : (count > 1 ? .doubleClick : .click))
         let (down, up, btn): (CGEventType, CGEventType, CGMouseButton) = right ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
+        // Like a hand: rest on the target, then hold the button briefly. A press and release in the same instant, right as the
+        // pointer arrived, was sometimes ignored (Zen's pinned tabs, the Control Center icon).
+        if !dryRun { try? await Task.sleep(nanoseconds: 40_000_000) }
         for n in 1...max(1, count) {
+            if n > 1, !dryRun { try? await Task.sleep(nanoseconds: 60_000_000) }
             post(down, p, btn, clickState: n)
+            if !dryRun { await Self.hold(0.06) }
             post(up, p, btn, clickState: n)
         }
+    }
+
+    /// Waits even if the task is cancelled: the button must never be left down, nor released at once.
+    private static func hold(_ s: Double) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in DispatchQueue.global().asyncAfter(deadline: .now() + s) { c.resume() } }
     }
 
     public func drag(_ a: CGPoint, _ b: CGPoint) async {
@@ -292,6 +302,7 @@ public final class InputDriver: @unchecked Sendable {
             left -= part
             guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(part), wheel2: 0, wheel3: 0) else { return }
             e.location = p
+            e.flags = []   // else a scroll right after a cmd shortcut zooms
             e.post(tap: .cghidEventTap)
             try? await Task.sleep(nanoseconds: 12_000_000)
         }
@@ -365,6 +376,9 @@ public final class InputDriver: @unchecked Sendable {
     private var lastPosted: CGPoint?
     private func post(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, clickState: Int = 0) {
         guard !dryRun, let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return }
+        // A fresh event inherits modifiers from the last shortcut: after cmd+s a click was a cmd+click (Zen selected the tab
+        // instead of opening it), after ctrl+tab a ctrl+click (a context menu).
+        e.flags = []
         if clickState > 0 { e.setIntegerValueField(.mouseEventClickState, value: Int64(clickState)) }
         // Real mice report how far they moved; drag-and-drop (Finder) only starts a drag session from those deltas.
         if let last = lastPosted {

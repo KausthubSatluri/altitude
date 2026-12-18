@@ -73,18 +73,47 @@ public enum UIElements {
         return out + menuExtras(area: area)
     }
 
+    private static let ownersLock = NSLock()
+    nonisolated(unsafe) private static var owners: [pid_t] = []
+    nonisolated(unsafe) private static var ownersRead = Date.distantPast
+    nonisolated(unsafe) private static var ownersBusy = false
+
+    /// Finds which apps have menu bar icons. Any running process can be frozen and take 0.3 s to not answer (two stalled
+    /// widgets used to empty the whole list, every step), so all are asked at once, and never while a step waits.
+    public static func refreshMenuOwners() {
+        guard ownersLock.withLock({ if ownersBusy { return false }; ownersBusy = true; return true }) else { return }
+        let apps = NSWorkspace.shared.runningApplications.map(\.processIdentifier)
+        let found = NSMutableIndexSet(), lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: apps.count) { i in
+            let el = AXUIElementCreateApplication(apps[i])
+            AXUIElementSetMessagingTimeout(el, 0.3)
+            let t = Date()
+            if attr(el, "AXExtrasMenuBar") != nil, Date().timeIntervalSince(t) < 0.25 { lock.withLock { found.add(i) } }
+        }
+        ownersLock.withLock { owners = apps.indices.filter { found.contains($0) }.map { apps[$0] }; ownersRead = Date(); ownersBusy = false }
+    }
+
     /// Status icons on the right of the menu bar, named by their app (MOS, LinearMouse, Wi-Fi...).
     public static func menuExtras(area: CGRect) -> [UIElement] {
+        let (known, read) = ownersLock.withLock { (owners, ownersRead) }
+        if Date().timeIntervalSince(read) > 15 { DispatchQueue.global(qos: .utility).async { refreshMenuOwners() } }
         var out: [UIElement] = []
-        for app in NSWorkspace.shared.runningApplications {
-            let el = AXUIElementCreateApplication(app.processIdentifier)
+        let deadline = Date() + 0.12
+        for pid in known where Date() < deadline {
+            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { continue }
+            let el = AXUIElementCreateApplication(pid)
             guard let bar = attr(el, "AXExtrasMenuBar") else { continue }
             for item in (attr(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
                 guard let f = frame(item), f.width > 0, area.contains(CGPoint(x: f.midX, y: f.midY)) else { continue }
-                let own = [attr(item, kAXTitleAttribute), attr(item, kAXDescriptionAttribute), attr(item, kAXHelpAttribute)]
-                    .compactMap { $0 as? String }.first { !$0.isEmpty }
+                func text(_ e: AXUIElement) -> String? {
+                    [attr(e, kAXTitleAttribute), attr(e, kAXDescriptionAttribute), attr(e, kAXHelpAttribute)].compactMap { $0 as? String }.first { !$0.isEmpty }
+                }
                 let name = app.localizedName ?? "?"
-                out.append(UIElement(role: "menu bar icon", label: own.map { $0 == name ? name : "\(name): \($0)" } ?? name, frame: f))
+                // macOS's own icons (Control Center, Clock) are unnamed wrappers: the name is on the item inside.
+                if text(item) == nil, let inner = (attr(item, kAXChildrenAttribute) as? [AXUIElement])?.first(where: { text($0) != nil }), let label = text(inner) {
+                    out.append(UIElement(role: "menu bar icon", label: label, frame: frame(inner) ?? f)); continue
+                }
+                out.append(UIElement(role: "menu bar icon", label: text(item).map { $0 == name ? name : "\(name): \($0)" } ?? name, frame: f))
             }
         }
         return out.sorted { $0.frame.minX < $1.frame.minX }
@@ -133,6 +162,11 @@ public enum UIElements {
                     label = [label.isEmpty ? hint : label, value].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " = ")
                 } else if label.isEmpty, kind == "checkbox" || kind == "option" || kind == "switch" {
                     label = str(v[4]) ?? ""
+                }
+                if kind == "slider" {   // sliders are often unnamed; the value says where the knob is
+                    if label.isEmpty { label = "unnamed" }
+                    if let now = (v[4] as? NSNumber)?.doubleValue, let lo = (attr(el, kAXMinValueAttribute) as? NSNumber)?.doubleValue,
+                       let hi = (attr(el, kAXMaxValueAttribute) as? NSNumber)?.doubleValue, hi > lo { label = "\(label.prefix(40)) \(Int((now - lo) / (hi - lo) * 100))%" }
                 }
                 if label.isEmpty, kind == "link" || kind == "button" || kind == "row" { label = childText(el) }
                 label = label.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
