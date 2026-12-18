@@ -243,7 +243,7 @@ public final class Listener: @unchecked Sendable {
         let fmt = input.outputFormat(forBus: 0)
         guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw ProviderError(message: "the microphone isn't available. Click Altitude to type") }
         converter = AVAudioConverter(from: fmt, to: target)
-        input.installTap(onBus: 0, bufferSize: 1600, format: fmt) { [weak self] buf, _ in self?.ingest(buf) }
+        input.installTap(onBus: 0, bufferSize: 1600, format: fmt) { [weak self] buf, when in self?.ingest(buf, when) }
         engine.prepare()
         try engine.start()
         running = true
@@ -292,19 +292,37 @@ public final class Listener: @unchecked Sendable {
         if !text.isEmpty { onText?(text) }
     }
 
-    private func ingest(_ buf: AVAudioPCMBuffer) {
-        guard let converter else { return }
+    /// A mic buffer as 16 kHz mono.
+    public static func convert(_ buf: AVAudioPCMBuffer, with converter: AVAudioConverter, to target: AVAudioFormat) -> [Float]? {
         let cap = AVAudioFrameCount(Double(buf.frameLength) * 16000 / buf.format.sampleRate) + 32
-        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return }
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return nil }
         var fed = false
         converter.convert(to: out, error: nil) { _, status in
             if fed { status.pointee = .noDataNow; return nil }
             fed = true; status.pointee = .haveData; return buf
         }
-        guard let ch = out.floatChannelData?[0] else { return }
-        let samples = Array(UnsafeBufferPointer(start: ch, count: Int(out.frameLength)))
-        queue.async { self.process(samples) }
+        guard let ch = out.floatChannelData?[0] else { return nil }
+        return Array(UnsafeBufferPointer(start: ch, count: Int(out.frameLength)))
     }
+
+    private func ingest(_ buf: AVAudioPCMBuffer, _ when: AVAudioTime) {
+        guard let converter, let samples = Self.convert(buf, with: converter, to: target) else { return }
+        let t = AVAudioTime.seconds(forHostTime: when.hostTime)
+        queue.async { self.process(self.echoOn ? self.echo.clean(samples, at: t) : samples) }
+    }
+
+    /// While set, the Mac's own sound is subtracted from the mic.
+    private var echoOn = false
+    private let echo = EchoRemover()
+    public func removeEcho(_ on: Bool) {
+        queue.async {
+            guard on != self.echoOn else { return }
+            self.echoOn = on
+            if !on { let rest = self.echo.pause(); if self.running { self.process(rest) } }
+        }
+    }
+    /// What the Mac is playing right now (16 kHz mono) and the clock time of its first sample.
+    public func playing(_ samples: [Float], at t: Double) { queue.async { if self.echoOn { self.echo.playing(samples, at: t) } } }
 
     func process(_ samples: [Float]) {
         guard !muted, !samples.isEmpty else { return }

@@ -245,6 +245,11 @@ final class AppModel: ObservableObject {
 
     // MARK: Voice (Cmd+D toggles)
 
+    private var macSound: SystemAudio?
+    private var macSoundTimer: Timer?
+    private var lastPlaying = Date.distantPast
+    private var macSoundRetry = Date.distantPast
+
     func toggleVoice() { voiceMode ? stopListening() : startListening() }
 
     /// `recording`: feed this audio file through the same path as the microphone (Macs without a mic, tests, demos).
@@ -303,10 +308,48 @@ final class AppModel: ObservableObject {
                     self.listener = l
                     self.log("voice: listening with \(l.parakeet != nil ? "Parakeet" : l.live != nil ? "Apple live speech" : use.id) (backup: Whisper \(use.id))")
                     withAnimation(Motion.quick) { self.voiceMode = true; self.muted = false; if !self.working { self.status = "Listening" } }
+                    if recording == nil { self.watchMacSound() }
                 } catch { self.show(reply: "Voice unavailable: \(error.localizedDescription)") }
             }
         }
     }
+
+    // MARK: Hearing you over the Mac's own sound
+
+    /// While listening: whenever something is playing, capture it and subtract it from the mic. Off 10 s after it stops.
+    private func watchMacSound() {
+        macSoundTimer?.invalidate(); dropMacSound()   // the listener may be a new one
+        macSoundTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkMacSound() }
+        }
+        checkMacSound()
+    }
+
+    private func checkMacSound() {
+        let wanted = voiceMode && settings.removeMacSound
+        if wanted, SystemAudio.somethingPlaying { lastPlaying = Date() }
+        let on = wanted && Date().timeIntervalSince(lastPlaying) < 10
+        if on, macSound == nil, Date() >= macSoundRetry {
+            let s = SystemAudio()
+            macSound = s
+            s.onAudio = { [weak listener] a, t in listener?.playing(a, at: t) }
+            s.onStop = { why in Task { @MainActor [weak self] in guard let self, self.macSound === s else { return }; self.dropMacSound(); self.macSoundRetry = Date() + 5; self.log("voice: lost the Mac's sound (\(why))") } }
+            Task { @MainActor in
+                do {
+                    try await s.start()
+                    guard self.macSound === s else { s.stop(); return }
+                    self.listener?.removeEcho(true)
+                    self.log("voice: removing the Mac's own sound from the mic")
+                } catch {
+                    if self.macSound === s { self.macSound = nil; self.macSoundRetry = Date() + 60 }
+                    self.log("voice: can't capture the Mac's sound (\(error.localizedDescription))")
+                }
+            }
+        } else if !on, macSound != nil { dropMacSound() }
+        if !voiceMode { macSoundTimer?.invalidate(); macSoundTimer = nil }
+    }
+
+    private func dropMacSound() { listener?.removeEcho(false); macSound?.stop(); macSound = nil }
 
     /// Plays a recording into the listener in real time, 0.1 s at a time, then 3 s of silence to end the turn.
     private func play(_ url: URL, into l: Listener) throws {

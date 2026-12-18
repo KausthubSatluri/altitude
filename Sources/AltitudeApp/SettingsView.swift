@@ -189,6 +189,7 @@ struct VoiceSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
+                Toggle("Remove this Mac's own sound from the microphone", isOn: $model.settings.removeMacSound)
                 Toggle("Only listen to my voice", isOn: $model.settings.onlyMyVoice)
                 if let p = model.downloads["voiceprint"] {
                     ProgressView(value: p) { Text("Downloading the voice check… \(Int(p * 100))%").font(.caption) }

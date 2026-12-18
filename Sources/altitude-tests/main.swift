@@ -148,6 +148,44 @@ func writeWAV(_ s: [Float], rate: Int, to path: String) throws {
     try d.write(to: URL(fileURLWithPath: path))
 }
 
+/// `altitude-tests echo <dir> <out.wav> [voice.wav at-seconds level]...`: remove the Mac's own sound from a recording made
+/// with `--echo-record`, with voices mixed into the mic at a level (RMS). Writes the mix and the cleaned result.
+func echoTest() throws {
+    let a = CommandLine.arguments, dir = a[2]
+    func load(_ k: String) throws -> [([Float], Double)] {
+        let d = try Data(contentsOf: URL(fileURLWithPath: "\(dir)/\(k).f32"))
+        let all = d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        var i = 0
+        return try String(contentsOfFile: "\(dir)/\(k).txt", encoding: .utf8).split(separator: "\n").map { line in
+            let f = line.split(separator: " "), n = Int(f[1])!
+            defer { i += n }
+            return (Array(all[i..<(i + n)]), Double(f[0])!)
+        }
+    }
+    var mic = try load("mic"); let ref = try load("ref")
+    var flat = mic.flatMap { $0.0 }
+    for k in stride(from: 4, to: a.count - 2, by: 3) {
+        let v = try readWAV(a[k]), at = Int(Double(a[k + 1])! * 16000), level = Float(a[k + 2])!
+        let g = level / sqrt(v.reduce(0) { $0 + $1 * $1 } / Float(v.count))
+        for (i, x) in v.enumerated() where at + i < flat.count { flat[at + i] += x * g }
+    }
+    var i = 0
+    for k in mic.indices { let n = mic[k].0.count; mic[k].0 = Array(flat[i..<(i + n)]); i += n }
+    let er = EchoRemover(); var out: [Float] = [], r = 0
+    let t0 = Date()
+    for (s, t) in mic {
+        while r < ref.count, ref[r].1 <= t + 0.1 { er.playing(ref[r].0, at: ref[r].1); r += 1 }
+        out += er.clean(s, at: t)
+    }
+    print(String(format: "cleaned %.1fs in %.2fs", Double(flat.count) / 16000, Date().timeIntervalSince(t0)))
+    func rms(_ x: ArraySlice<Float>) -> Float { sqrt(x.reduce(0) { $0 + $1 * $1 } / Float(max(1, x.count))) }
+    for sec in 0..<(out.count / 16000) { print(String(format: "%2d  mic %.4f  cleaned %.4f", sec, rms(flat[(sec * 16000)..<((sec + 1) * 16000)]), rms(out[(sec * 16000)..<((sec + 1) * 16000)]))) }
+    try writeWAV(flat, rate: 16000, to: a[3].replacingOccurrences(of: ".wav", with: "-raw.wav"))
+    try writeWAV(out, rate: 16000, to: a[3])
+}
+
+if CommandLine.arguments.dropFirst().first == "echo", CommandLine.arguments.count >= 4 { try echoTest(); exit(0) }
+
 var failures = 0, passed = 0
 func check(_ cond: @autoclosure () -> Bool, _ name: String, file: String = #file, line: Int = #line) {
     if cond() { passed += 1 } else { failures += 1; print("FAIL \(name) (\(file.split(separator: "/").last!):\(line))") }
@@ -430,6 +468,27 @@ if CommandLine.arguments.contains("--no-screen") { print("skipping agent replays
         let p = seen.lock.withLock { seen.prompts }
         check(p.count == 2 && p[1].contains("check my email from") && p[1].contains("UT Austin admissions"), "a request cut by a pause reaches the model whole (\(p.last ?? ""))")
     }
+}
+
+// Echo removal: noise played by the Mac reaches the mic late, quieter and smeared; a voice (tone) on top must survive.
+do {
+    var seed: UInt32 = 7
+    func noise() -> Float { seed = seed &* 1664525 &+ 1013904223; return (Float(seed >> 8) / Float(1 << 24) - 0.5) * 0.4 }
+    let total = 16000 * 6
+    let ref = (0..<total).map { _ in noise() }
+    let tone = (0..<total).map { $0 >= 16000 * 4 ? 0.03 * sin(Float($0) * 0.2) : 0 }
+    let mic = (0..<total).map { i in tone[i] + (i >= 1200 ? 0.4 * ref[i - 900] + 0.2 * ref[i - 1000] - 0.1 * ref[i - 1200] : 0) }
+    let er = EchoRemover(); var out: [Float] = []
+    for i in stride(from: 0, to: total, by: 1600) {
+        er.playing(Array(ref[i..<(i + 1600)]), at: 100 + Double(i) / 16000)
+        out += er.clean(Array(mic[i..<(i + 1600)]), at: 100 + Double(i) / 16000)
+    }
+    func rms(_ x: ArraySlice<Float>) -> Float { sqrt(x.reduce(0) { $0 + $1 * $1 } / Float(x.count)) }
+    let r = 48000..<62000, v = 66000..<80000
+    check(rms(out[r]) < rms(mic[r]) * 0.05, "echo: the Mac's sound is removed (\(rms(mic[r])) -> \(rms(out[r])))")
+    check(abs(rms(out[v]) - rms(tone[v])) < rms(tone[v]) * 0.35, "echo: your voice is kept (\(rms(tone[v])) -> \(rms(out[v])))")
+    let rest = er.pause()
+    check(out.count + rest.count >= total - 1 && out.count + rest.count <= total + 1, "echo: no mic audio is lost")
 }
 
 print("\(passed) passed, \(failures) failed")

@@ -107,6 +107,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     try? lock.withLock { lines }.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8); exit(0)
                 }
             }
+            // `--echo-record <dir> <seconds>`: save the mic and what the Mac is playing, with clock times (echo tests).
+            if let i = args0.firstIndex(of: "--echo-record"), i + 2 < args0.count {
+                let dir = args0[i + 1], secs = Double(args0[i + 2]) ?? 10
+                let lock = NSLock(); nonisolated(unsafe) var parts: [String: (Data, String)] = ["mic": (Data(), ""), "ref": (Data(), "")]
+                let save: @Sendable (String, [Float], Double) -> Void = { k, s, t in
+                    let late = CMClockGetTime(CMClockGetHostTimeClock()).seconds - t
+                    lock.withLock { s.withUnsafeBytes { parts[k]!.0.append(contentsOf: $0) }; parts[k]!.1 += String(format: "%.6f %d %.4f\n", t, s.count, late) }
+                }
+                let sys = SystemAudio(); sys.onAudio = { save("ref", $0, $1) }
+                let engine = AVAudioEngine(), fmt = engine.inputNode.outputFormat(forBus: 0)
+                let to = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+                let conv = AVAudioConverter(from: fmt, to: to)!
+                engine.inputNode.installTap(onBus: 0, bufferSize: 1600, format: fmt) { buf, when in
+                    guard let s = Listener.convert(buf, with: conv, to: to) else { return }
+                    save("mic", s, AVAudioTime.seconds(forHostTime: when.hostTime))
+                }
+                Task {
+                    do { try await sys.start(); try engine.start() } catch { try? "\(error)".write(toFile: dir + "/error.txt", atomically: true, encoding: .utf8) }
+                    try? await Task.sleep(for: .seconds(secs))
+                    lock.withLock { for (k, v) in parts { try? v.0.write(to: URL(fileURLWithPath: "\(dir)/\(k).f32")); try? v.1.write(toFile: "\(dir)/\(k).txt", atomically: true, encoding: .utf8) } }
+                    exit(0)
+                }
+                return
+            }
             // `--ax-find <text> <file>`: write the raw Accessibility path of elements in the front app whose text matches.
             if let i = args0.firstIndex(of: "--ax-find"), i + 2 < args0.count {
                 let want = args0[i + 1], out = args0[i + 2]
