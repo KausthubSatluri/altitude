@@ -337,8 +337,10 @@ public final class Listener: @unchecked Sendable {
             return
         }
         // The whole turn is judged at once: far more reliable than any single 1.5 s piece.
+        // Measure voiced speech only — `audio` includes ~1.3 s of pre-roll and trailing silence, which made single-word cues fail the voice check.
         var unsure: Float?
-        if let vp = voice, let p = profile, Double(audio.count) / 16000 >= VoicePrint.minSeconds, let e = vp.embed(VoicePrint.voiced(audio)) {
+        let voiced = VoicePrint.voiced(audio)
+        if let vp = voice, let p = profile, Double(voiced.count) / 16000 >= VoicePrint.minSeconds, let e = vp.embed(voiced) {
             let sim = VoicePrint.similarity(e, p), share = echoOn ? echo.roomShare(last: audio.count) : nil
             onJudged?(sim, share)
             if !VoicePrint.accepts(sim, share: share, known: false) {

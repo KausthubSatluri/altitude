@@ -117,7 +117,7 @@ public enum SystemCommand: Equatable, Sendable {
         let thing = #"(?:(?:the|my|this|that) )?(?:music|song|video|track|playback|podcast|spotify|audio|youtube video)"#
         if match("pause(?: it| this| that)?|(?:pause|stop|stop playing) \(thing)", t) != nil { return .media(.pause) }
         if match("play|resume|unpause|press play|hit play|(?:play|resume|unpause|continue|keep playing) (?:it|(?:the|my|this) (?:music|song|video|track|podcast)|music)(?: again)?|keep playing|resume playback", t) != nil { return .media(.play) }
-        if match(#"(?:next|skip)(?: this| the| to the next)?(?: song| track| one)?|(?:play|go to|skip to) the next (?:song|track|one)"#, t) != nil { return .media(.next) }
+        if match(#"(?:next|skip)(?: this| the| to the next)? (?:song|track|one|1)|skip (?:this|it|that)|(?:play|go to|skip to) the next (?:song|track|one|1)"#, t) != nil { return .media(.next) }
         if match(#"(?:previous|last) (?:song|track)|(?:play|go to|go back to) the (?:previous|last) (?:song|track|one)|go back (?:a|one|1) (?:song|track)"#, t) != nil { return .media(.previous) }
         return nil
     }

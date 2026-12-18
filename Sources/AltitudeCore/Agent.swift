@@ -287,7 +287,8 @@ public final class Agent: @unchecked Sendable {
         Messages are the user's own words: type exactly what they dictated, as them. Never add "written by Daedalus", "sent by Daedalus", a signature or any note about yourself, even if earlier messages had one, unless this request asks for it.
         Your work vs. the user's: when asked to make something new (a note, document, event, list, folder), create a new one first (cmd+n or the app's New button) and confirm it's empty before typing; never type into, rename or rearrange the user's existing notes, documents or files unless asked.
         Closing and deleting: close or delete ONLY what the user named, nothing else; if unsure which one they mean, ask. Close tabs, windows, emails or notes ONE per step (click it or press its element, then cmd+w or delete), then look again: everything shifts after each close, so old positions now point at something else. To remove part of a text, never drag to select: click at its start, extend with shift+down / shift+end, check the highlighted selection on the next screenshot, then press backspace. If you closed or deleted the wrong thing, say so right away and undo it (cmd+z; cmd+shift+t reopens a closed tab).
-        Mission Control: open it with {"open":"Mission Control"} (once; it toggles) and close it with escape. It often doesn't show in screenshots (just a faint overlay): after opening it, trust that it opened; don't open it again or wait for it.
+        Mission Control: open it with {"open":"Mission Control"} (once; it toggles) and close it with escape. While Mission Control is open, click a window thumbnail to switch to it (or use {"open":"App name"}, which exits Mission Control first), and use {"quit":"App name"} to quit an app.
+        Short cues: a brief word or phrase like "next", "continue", "skip", "done", "save", "submit", "ok", or "cancel" means click the matching visible button or take the obvious next step on screen right away.
         Changing words in text: click in the field if it isn't focused, then {"select":"old words"} and {"type":"new words"}. Don't click on single words: they're small and you'd hit a neighbour. If select can't be used there, zoom in first, or use plain arrows, cmd+arrow and shift with those. Never use option+arrow (it moves windows on this Mac). Then read the changed text before saying it's done.
         An app the user says is open may be listed as running but not visible: {"open":"App"} brings it here.
         Search and location boxes with suggestions: type, then pick the matching suggestion (click it, or down then return); plain return often keeps the old value. If something you clicked is already selected or on, it's done: move on.
@@ -311,10 +312,12 @@ public final class Agent: @unchecked Sendable {
         let zoom = zoomRegion; zoomRegion = nil
         // The UI element list is read while the screenshot is taken (about 0.15 s once an app's tree exists).
         let elementArea = zoom ?? CGDisplayBounds(chosenDisplay ?? Screen.displayID())
+        let inMissionControl = SystemControls.missionControlOpen == true
         // The list comes from the app shown on this screen: with Zen in front on the laptop and Notes on the
         // monitor, the monitor's list was empty and the model pressed numbers that didn't exist.
-        let frontPid = InputDriver.appShowing(in: elementArea) ?? InputDriver.appInFront()?.processIdentifier
-        let elementTask = Task.detached { UIElements.collect(app: frontPid, area: elementArea) }
+        // Skip while Mission Control is open: the underlying app's elements are hidden behind thumbnails and mislead the model.
+        let frontPid = inMissionControl ? nil : (InputDriver.appShowing(in: elementArea) ?? InputDriver.appInFront()?.processIdentifier)
+        let elementTask = inMissionControl ? nil : Task.detached { UIElements.collect(app: frontPid, area: elementArea) }
         let frame = try await Screen.capture(maxWidth: zoom == nil ? settings.screenshotWidth : 1600, display: chosenDisplay, region: zoom)
         // Keep the last 40 screenshots the model saw, for diagnosing "it said X wasn't there".
         Self.shotIndex += 1
@@ -325,7 +328,7 @@ public final class Agent: @unchecked Sendable {
         let shotArea = CGRect(origin: frame.origin, size: frame.screenSize)
         let tShot = Date()
         // At most 0.5 s more for the list: a busy page (Gmail after a click) took 1.3-1.7 s, every step.
-        elements = settings.dryRun ? [] : (await Self.within(0.5) { await elementTask.value } ?? []).filter { shotArea.contains($0.center) }
+        elements = (settings.dryRun || elementTask == nil) ? [] : (await Self.within(0.5) { await elementTask!.value } ?? []).filter { shotArea.contains($0.center) }
         let tElements = Date().timeIntervalSince(tShot)
         try Task.checkCancellation()
         if frame.displayID != displayID, zoom == nil { displayID = frame.displayID; emit(.display(CGRect(origin: frame.origin, size: frame.screenSize))) }
@@ -352,6 +355,7 @@ public final class Agent: @unchecked Sendable {
         let w = Double(frame.pixelSize.width), h = Double(frame.pixelSize.height)
         text += "\n(\(Screen.focusSummary()); screenshot \(Int(w))x\(Int(h))"
         text += unchanged ? "; screen unchanged since your last step)" : ")"
+        if inMissionControl { text += "\nMission Control is OPEN (showing scaled-down window thumbnails). Click a window thumbnail to open it and leave Mission Control, use {\"open\":\"App name\"} to exit Mission Control and open an app, use {\"quit\":\"App name\"} to quit an app, or press escape to close Mission Control." }
         if zoom != nil { text += "\nThis screenshot is the ZOOMED area you asked for, sharper; use coordinates in this image as usual. The next step shows the whole screen again." }
         if !elements.isEmpty {
             let sx = Double(frame.pixelSize.width) / Double(frame.screenSize.width), sy = Double(frame.pixelSize.height) / Double(frame.screenSize.height)
@@ -762,6 +766,8 @@ public final class Agent: @unchecked Sendable {
             // "example.com" means the website, not an app called example.com.
             if !o.contains("://"), !o.contains(" "), o.contains("."), !o.lowercased().hasSuffix(".app") { o = "https://" + o }
             describe("open \(o)")
+            if o.lowercased() == "mission control" { _ = await SystemControls.shared.run(.missionControl(true)); try await Task.sleep(nanoseconds: 600_000_000); return nil }
+            await closeMissionControlIfOpen()
             // A browser is in front: open the site in a new tab the way a person would. Handing the link over as an
             // outside app does lands in a popup in some browsers (Zen's floating window), not a tab.
             if let url = URL(string: o), InputDriver.browserInFront(for: url) {
@@ -773,7 +779,6 @@ public final class Agent: @unchecked Sendable {
                 try await Task.sleep(nanoseconds: 600_000_000)
                 return nil
             }
-            if o.lowercased() == "mission control" { _ = await SystemControls.shared.run(.missionControl(true)); try await Task.sleep(nanoseconds: 600_000_000); return nil }
             // An app: done only when it's really in front, so keys that follow can't land in another one.
             if !o.contains("://"), let url = QuickCommand.findApp(o.lowercased().replacingOccurrences(of: ".app", with: "")) {
                 let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
@@ -864,6 +869,13 @@ public final class Agent: @unchecked Sendable {
         return nil
     }
 
+    /// Exits Mission Control before activating an app or URL: macOS otherwise activates it behind Mission Control.
+    private func closeMissionControlIfOpen() async {
+        guard SystemControls.missionControlOpen == true else { return }
+        _ = await SystemControls.shared.run(.missionControl(false))
+        try? await Task.sleep(nanoseconds: 350_000_000)
+    }
+
     /// Runs a simple command. Returns what was done, or nil when it isn't simple after all (the model takes it).
     func quick(_ q: QuickCommand) async -> String? {
         input.clickPid = nil
@@ -875,12 +887,14 @@ public final class Agent: @unchecked Sendable {
             }
             let shown = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
             emit(.action("open \(shown)"))
+            await closeMissionControlIfOpen()
             let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
             NSWorkspace.shared.openApplication(at: url, configuration: cfg, completionHandler: nil)
             return "Opened \(shown)."
         case .openURL(let o):
             guard let url = URL(string: o) else { return nil }
             emit(.action("open \(o)"))
+            await closeMissionControlIfOpen()
             if InputDriver.browserInFront(for: url) {
                 input.keyTarget = await input.agentKeyTarget()
                 await input.key("cmd+t")
@@ -909,11 +923,12 @@ public final class Agent: @unchecked Sendable {
             emit(.action("system \(c)"))
             return await SystemControls.shared.run(c)
         case .scroll(let dy):
-            guard let r = InputDriver.frontWindowFrame() else { return nil }
+            guard SystemControls.missionControlOpen != true, let r = InputDriver.frontWindowFrame() else { return nil }
             emit(.action("scroll \(dy)"))
             await input.scroll(at: CGPoint(x: r.midX, y: r.midY), dy: dy)
             return dy < 0 ? "Scrolled down." : "Scrolled up."
         case .key(let combo, let done, let browserOnly):
+            guard SystemControls.missionControlOpen != true else { return nil }
             if browserOnly, !InputDriver.browserInFront(for: URL(string: "https://example.com")!) { return nil }
             guard InputDriver.appInFront() != nil else { return nil }
             emit(.action(combo))

@@ -520,7 +520,7 @@ do {
         ("turn on dark mode", .toggle(.dark, true)), ("switch to light mode", .toggle(.dark, false)), ("turn night shift off", .toggle(.nightShift, false)), ("enable true tone", .toggle(.trueTone, true)),
         ("Turn off Bluetooth", .toggle(.bluetooth, false)), ("turn off the Wi-Fi", .toggle(.wifi, false)), ("turn on do not disturb", .toggle(.focus, true)),
         ("switch to my AirPods", .output("airpods")), ("use the speakers", .output("speakers")), ("play the sound through my laptop speakers", .output("laptop speakers")), ("switch the audio to Hearing Aids", .output("hearing aids")),
-        ("Pause the music.", .media(.pause)), ("pause", .media(.pause)), ("Pause the video", .media(.pause)), ("resume", .media(.play)), ("Next song.", .media(.next)), ("skip this song", .media(.next)), ("go back a song", .media(.previous)),
+        ("Pause the music.", .media(.pause)), ("pause", .media(.pause)), ("Pause the video", .media(.pause)), ("resume", .media(.play)), ("Next song.", .media(.next)), ("next one", .media(.next)), ("skip this", .media(.next)), ("skip this song", .media(.next)), ("go back a song", .media(.previous)),
         ("what song is this?", .fact(.song)), ("Put this on the left half.", .place(.left, app: nil)), ("move Zen to the right side", .place(.right, app: "zen")), ("snap this window to the left", .place(.left, app: nil)),
         ("make it full size", .place(.full, app: nil)), ("maximize this window", .place(.full, app: nil)), ("make this fill the screen", .place(.full, app: nil)), ("center it", .place(.center, app: nil)),
         ("move this to my monitor", .toScreen("monitor", app: nil)), ("move Spotify to the other screen", .toScreen("other", app: "spotify")), ("send this window to my laptop", .toScreen("laptop", app: nil)),
@@ -537,9 +537,9 @@ do {
     ]
     for (t, c) in want { let got = C.parse(t); check(got == c, "instant: \"\(t)\" (\(got.map { "\($0)" } ?? "nil"))") }
     for t in ["play a song by Drake", "Open Spotify and play a song by Drake", "what's the volume of a sphere with radius 3", "turn on the lights", "what's on my calendar today", "share my screen", "open the screen recording",
-              "move this email to the trash", "put this in a new note", "what's the time in Tokyo", "next", "send the screenshot to Mom", "set a timer on my phone", "remind me tomorrow to call mom", "make this paragraph shorter",
+              "move this email to the trash", "put this in a new note", "what's the time in Tokyo", "next", "skip", "send the screenshot to Mom", "set a timer on my phone", "remind me tomorrow to call mom", "make this paragraph shorter",
               "go to my laptop screen", "search for brightness in settings", "make the text bigger", "turn it into a list", "skip the intro", "pause the video and tell me what it says", "Scroll down.", "open Music", "what's 2 of the best restaurants here",
-              "move the file to downloads", "use dark mode colors in the slide", "switch to Zen", "put Zen away", "close the timer tab", "how many people are in this chat", "Can you scroll through the comments?", "back", "copy", "what is this song about", "click on the first video"] where t != "next" {
+              "move the file to downloads", "use dark mode colors in the slide", "switch to Zen", "put Zen away", "close the timer tab", "how many people are in this chat", "Can you scroll through the comments?", "back", "copy", "what is this song about", "click on the first video"] {
         let got = C.parse(t); check(got == nil, "instant: \"\(t)\" goes to the model (\(got.map { "\($0)" } ?? ""))")
     }
     check(QuickCommand.parseAll("Great. Now close mission control.") == [.system(.missionControl(false))], "instant: small talk first")
@@ -581,6 +581,9 @@ do {
     check(QuickCommand.isKnown("Pause the music.") && QuickCommand.isKnown("Stop.") && QuickCommand.isKnown("Open Spotify.") && !QuickCommand.isKnown("It's a very basic problem.") && !QuickCommand.isKnown(""), "voice: plain commands")
     let loud = (0..<16000).map { 0.1 * sin(Float($0) * 0.3) }, quiet = [Float](repeating: 0, count: 16000)
     check((15000...18000).contains(VoicePrint.voiced(quiet + loud + quiet).count), "voice: pauses are cut out")
+    let brief = (0..<6400).map { 0.1 * sin(Float($0) * 0.3) }   // 0.4 s word ("Next") with 0.5 s pre-roll + 0.8 s silence
+    let cue = [Float](repeating: 0, count: 8000) + brief + [Float](repeating: 0, count: 12800)
+    check(Double(cue.count) / 16000 > VoicePrint.minSeconds && Double(VoicePrint.voiced(cue).count) / 16000 < VoicePrint.minSeconds, "voice: short cue stays under minSeconds once silence is cut")
 }
 
 // Echo removal: noise played by the Mac reaches the mic late, quieter and smeared; a voice (tone) on top must survive.
