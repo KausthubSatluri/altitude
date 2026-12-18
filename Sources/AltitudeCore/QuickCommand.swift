@@ -8,7 +8,6 @@ public enum QuickCommand: Equatable, Sendable {
     case openURL(String)
     case quit(String, exact: Bool)       // "close X" only quits an app named exactly X
     case key(String, done: String, browserOnly: Bool)
-    case missionControl
     case system(SystemCommand)           // volume, music, windows, timers, quick answers...
     case scroll(Int)                     // dy as the model uses it: negative scrolls down
 
@@ -87,8 +86,6 @@ public enum QuickCommand: Equatable, Sendable {
         guard !t.isEmpty, t.count <= 60 else { return nil }
         if let s = SystemCommand.parse(text) { return .system(s) }
         for k in keys where k.phrases.contains(t) { return .key(k.combo, done: k.done, browserOnly: k.browser) }
-        if ["mission control", "show mission control", "open mission control", "show me mission control", "show all windows",
-            "show me all windows", "show all my windows", "show me all my windows"].contains(t) { return .missionControl }
         let scrolls: [String: Int] = ["scroll": -10, "scroll down": -10, "scroll down more": -10, "keep scrolling": -10, "keep scrolling down": -10,
             "scroll more": -10, "scroll down a bit": -5, "scroll down a little": -5, "scroll a bit": -5, "scroll a little": -5, "page down": -20,
             "scroll up": 10, "scroll up a bit": 5, "scroll up a little": 5, "scroll back up": 10, "keep scrolling up": 10, "page up": 20,

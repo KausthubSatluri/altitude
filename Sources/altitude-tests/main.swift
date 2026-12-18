@@ -522,6 +522,7 @@ do {
         ("what song is this?", .fact(.song)), ("Put this on the left half.", .place(.left, app: nil)), ("move Zen to the right side", .place(.right, app: "zen")), ("snap this window to the left", .place(.left, app: nil)),
         ("make it full size", .place(.full, app: nil)), ("maximize this window", .place(.full, app: nil)), ("make this fill the screen", .place(.full, app: nil)), ("center it", .place(.center, app: nil)),
         ("move this to my monitor", .toScreen("monitor", app: nil)), ("move Spotify to the other screen", .toScreen("other", app: "spotify")), ("send this window to my laptop", .toScreen("laptop", app: nil)),
+        ("Mission Control.", .missionControl(nil)), ("toggle mission control", .missionControl(nil)), ("Can you open mission control?", .missionControl(true)), ("Go to Mission Control", .missionControl(true)), ("show all my windows", .missionControl(true)), ("close mission control", .missionControl(false)), ("exit Mission Control", .missionControl(false)),
         ("hide everything else", .hideOthers), ("bring everything back", .unhide), ("show the desktop", .showDesktop),
         ("What's my battery at?", .fact(.battery)), ("how much battery do I have left", .fact(.battery)), ("what time is it?", .fact(.time)), ("what's the date today", .fact(.date)), ("what wifi am I on", .fact(.wifi)), ("how much storage do I have left?", .fact(.storage)),
         ("Set a 10 minute timer.", .timer(600, label: nil)), ("set a timer for an hour and a half", .timer(5400, label: nil)), ("set a timer for 1 minute and 30 seconds", .timer(90, label: nil)), ("set a ten-minute timer", .timer(600, label: nil)), ("half hour timer", .timer(1800, label: nil)),
@@ -539,6 +540,7 @@ do {
               "move the file to downloads", "use dark mode colors in the slide", "switch to Zen", "put Zen away", "close the timer tab", "how many people are in this chat", "Can you scroll through the comments?", "back", "copy", "what is this song about", "click on the first video"] where t != "next" {
         let got = C.parse(t); check(got == nil, "instant: \"\(t)\" goes to the model (\(got.map { "\($0)" } ?? ""))")
     }
+    check(QuickCommand.parseAll("Great. Now close mission control.") == [.system(.missionControl(false))], "instant: small talk first")
     check(QuickCommand.parseAll("Pause the music and dim the screen.") == [.system(.media(.pause)), .system(.level(.brightness, .by(-12)))], "instant: two at once")
     check(QuickCommand.parseAll("Open Zen, and turn the volume down to 20%") == [.openApp("zen"), .system(.level(.volume, .set(20)))], "instant: mixed with opening an app")
     check(QuickCommand.parseAll("turn down the volume and send Mom a message") == nil, "instant: a real task goes to the model whole")

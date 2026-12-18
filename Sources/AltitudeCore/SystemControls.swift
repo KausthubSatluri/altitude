@@ -202,6 +202,18 @@ public final class SystemControls: @unchecked Sendable {
 
     nonisolated(unsafe) private var hiddenApps: [NSRunningApplication] = []
 
+    /// The Dock draws Mission Control: it's open while the Dock has a screen-sized window up. nil when the Dock always has one
+    /// (it isn't set to hide), so there's no telling.
+    static var missionControlOpen: Bool? {
+        guard UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "autohide") == true else { return nil }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.contains { w in
+            guard w[kCGWindowOwnerName as String] as? String == "Dock", let l = w[kCGWindowLayer as String] as? Int, (18...20).contains(l),
+                  let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return false }
+            return r.width > 800 && r.height > 500
+        }
+    }
+
     /// A screen's usable area (no menu bar, no Dock) in global top-left points.
     static func usable(_ s: NSScreen) -> CGRect {
         let top = NSScreen.screens.first?.frame.maxY ?? s.frame.maxY
@@ -384,6 +396,12 @@ public final class SystemControls: @unchecked Sendable {
             guard !hiddenApps.isEmpty else { return nil }
             hiddenApps.forEach { $0.unhide() }; hiddenApps = []
             return "Brought everything back."
+        case .missionControl(let want):
+            guard let f = Self.symbol("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", "CoreDockSendNotification", (@convention(c) (CFString, Int32) -> Int32).self) else { return nil }
+            let open = Self.missionControlOpen
+            if let want, let open, want == open { return "Mission Control is already \(open ? "open" : "closed")." }
+            guard f("com.apple.expose.awake" as CFString, 0) == 0 else { return nil }   // the same signal opens and closes it
+            return want ?? !(open ?? false) ? "Opened Mission Control." : "Closed Mission Control."
         case .showDesktop:
             guard let f = Self.symbol("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", "CoreDockSendNotification", (@convention(c) (CFString, Int32) -> Int32).self) else { return nil }
             _ = f("com.apple.showdesktop.awake" as CFString, 0)

@@ -19,6 +19,7 @@ public enum SystemCommand: Equatable, Sendable {
     case place(Place, app: String?)
     case toScreen(String, app: String?)     // "monitor" or "laptop"
     case hideOthers, unhide, showDesktop
+    case missionControl(Bool?)              // open, close, or nil: whichever it isn't
     case fact(Fact)
     case answer(String)                     // worked out while reading it: math, conversions
     case timer(Int, label: String?), cancelTimers, timersLeft
@@ -100,6 +101,10 @@ public enum SystemCommand: Equatable, Sendable {
 
     static func plain(_ t: String) -> SystemCommand? {
         for (p, f) in facts where match(p, t) != nil { return .fact(f) }
+        let mc = #"(?:the )?(?:mission|missing) controls?"#
+        if match("(?:close|exit|leave|quit|hide|dismiss|get out of|turn off) \(mc)|\(mc) (?:off|close)", t) != nil { return .missionControl(false) }
+        if match("(?:open|show|show me|go to|enter|start|launch|open up|bring up|pull up|turn on) \(mc)(?: again)?|(?:show|show me|see) all (?:of )?(?:the |my )?(?:open )?windows", t) != nil { return .missionControl(true) }
+        if match("(?:toggle )?\(mc)", t) != nil { return .missionControl(nil) }
         if match(#"(?:show me|show|go to|see) (?:the |my )?desktop"#, t) != nil { return .showDesktop }
         if match(#"hide (?:everything else|(?:all )?(?:the |my )?other (?:apps|windows)|everything but this|everything except this)"#, t) != nil { return .hideOthers }
         if match(#"(?:unhide|show) (?:everything|all(?: my| the)?(?: other)? apps)(?: again)?|bring (?:everything|(?:the |my )?other (?:apps|windows)) back|bring back (?:everything|(?:the |my )?other (?:apps|windows))"#, t) != nil { return .unhide }

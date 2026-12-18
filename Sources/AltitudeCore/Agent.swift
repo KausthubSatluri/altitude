@@ -801,10 +801,6 @@ public final class Agent: @unchecked Sendable {
     func quick(_ q: QuickCommand) async -> String? {
         input.clickPid = nil
         switch q {
-        case .missionControl:
-            emit(.action("open Mission Control"))
-            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Mission Control.app"), configuration: .init(), completionHandler: nil)
-            return "Opened Mission Control."
         case .openApp(let name):
             guard let url = QuickCommand.findApp(name) else {
                 if let site = QuickCommand.sites[name] { return await quick(.openURL("https://" + site)) }
