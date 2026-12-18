@@ -194,6 +194,7 @@ final class AppModel: ObservableObject {
     }
 
     func moveCursor(_ p: CGPoint, _ g: AltitudeCore.Gesture) {
+        guard !asleep, overlayVisible || working else { return }
         cursor = p
         if g == .click || g == .doubleClick || g == .rightClick {
             cursorPress = true
@@ -255,6 +256,7 @@ final class AppModel: ObservableObject {
     @Published var asleep = false
 
     func sleepUntilCalled() {
+        cursor = nil; cursorPress = false
         guard settings.wakeByName, !voiceMode, !overlayVisible, voiceSetup == nil,
               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
         unloadVoice?.cancel(); unloadTTS?.cancel()
@@ -296,6 +298,10 @@ final class AppModel: ObservableObject {
     func dismiss() {
         log("dismissed")
         agent.stop()
+        working = false
+        overlayVisible = false
+        cursor = nil
+        cursorPress = false
         for w in NSApp.windows where w.isVisible && w.styleMask.contains(.titled) { w.close() }
         if OverlayController.shared.isVisible { OverlayController.shared.hide() } else { overlayClosed() }
     }
@@ -508,6 +514,7 @@ final class AppModel: ObservableObject {
         if voiceMode { stopListening() }
         defer { sleepUntilCalled() }
         agent.endSession()   // a new session starts fresh; only remembered preferences carry over
+        cursor = nil; cursorPress = false
         withAnimation(Motion.quick) { working = false; status = "Ready"; title = nil; heard = ""; replies = []; replySize = 15; textColor = .white; labelBackground = .clear }
         overlayVisible = false
     }
