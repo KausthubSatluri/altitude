@@ -1,0 +1,117 @@
+# Daedalus: guide for coding agents
+
+Daedalus is a voice-driven Mac agent. The user talks; it sees the screen, then clicks, types and changes settings for them.
+It is a fork of Altitude (`upstream`), itself modelled on OpenAI's Skydive. The README is mostly upstream's: where it
+disagrees with this file or the code, trust the code, then this file.
+
+Goal: as fast and reliable as doing it by hand. The user notices every extra second, missed click and false claim of "done".
+
+## Working with the user
+- Keep answers short and in plain language. Lead with the answer (yes/no first for a yes/no question). No code names, paths or
+  technical details unless asked.
+- Never permanently delete the user's files or data. Never send messages, buy or submit anything while testing. Drafts are fine.
+- Find the real cause before fixing. Reproduce it or find it in the log; don't guess from the code alone.
+- Say plainly what you tested and what you didn't. "Should work" is not "tested".
+- Don't download files, models or packages without asking.
+- Never put API keys, email addresses or other personal details in files, logs you share, or commits: **this repo is public**.
+- Never click Allow on a macOS permission prompt for the user.
+
+## Git
+- Work on `local-skydive`. Commit and push to `origin` after each finished, tested change. Never push to `upstream`.
+- `router-experiment` is an unmerged experiment (choosing a model per step). Leave it alone unless asked.
+- Another coding agent (Claude Code) also works here. Run `git status` and `git pull` before starting. If there are
+  uncommitted changes you didn't make, ask; don't overwrite or revert them. Leave the tree committed and pushed when you stop.
+
+## Build, test, run
+```sh
+scripts/bootstrap.sh                          # only if vendor/ is missing (it downloads: ask first)
+swift build                                   # debug build
+swift run altitude-tests                      # unit tests; all must pass (308 at the time of writing)
+scripts/build-app.sh                          # release build, signs it, replaces ~/Applications/Daedalus.app
+```
+After `build-app.sh`, restart the app so the user gets the change:
+```sh
+osascript -e 'tell application id "dev.altitude.Altitude" to quit'; sleep 1; open -n ~/Applications/Daedalus.app
+```
+- Always run the copy in `~/Applications`, not `dist/`. `build-app.sh` deletes and recreates its own output in `dist/`.
+- Let the script sign it. An ad-hoc signature makes macOS drop the app's Accessibility and Screen Recording permissions.
+  Don't print the certificate's name (it holds an email address); the script uses its hash.
+
+### Live tests
+Unit tests can't see missed clicks, focus problems or slow steps, so test those for real:
+```sh
+scripts/try-quick.sh "volume 20%;wait 1;what time is it"   # instant commands, no model
+scripts/try-quick.sh "open mission control;wait 1.5;click 900 600"
+scripts/try-task.sh 90 "Open Calculator and work out 12 times 9"   # a real task, with the model
+```
+- These take over the mouse and keyboard. **Only run them when the user isn't using the Mac.** Seconds since last input:
+  `ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}'` (wait for 25 or more).
+- Put back what you change (volume, brightness, windows), remove your own test files, and restart Daedalus afterwards.
+- More switches (`--hear`, `--ax-dump`, `--ax-find`, `--echo-record`, `--overlay --listen`) are commented in
+  `Sources/AltitudeApp/AltitudeApp.swift`. Audio test modes (`echo`, `scene`, `name`, `voices`, `hear`) are at the top of
+  `Sources/altitude-tests/main.swift`.
+
+### Debugging
+Start with the log: `~/Library/Logs/Altitude.log`. Each line begins with a Unix time (`date -r <seconds>`). Useful lines:
+- `heard(...)` what it understood; `voice: match` how much it sounded like the user
+- `action(...)` what it did; `step("seen: ... | note: ...")` what the model saw and thought it did
+- `timing:` and `usage(...)` where the time went
+The model's `seen`, `note` and spoken answers can be wrong: check them against the actions and the screenshots it was shown
+(`~/Library/Caches/Altitude/shots`, the last 40). Crash reports: `~/Library/Logs/DiagnosticReports`.
+For macOS's side use `/usr/bin/log show` (in zsh, plain `log` is something else) with a window of a few seconds; hours take minutes.
+
+## Must not change
+The app was renamed, but these keep the old name on purpose:
+- Bundle id `dev.altitude.Altitude`: macOS ties permissions to it.
+- `~/Library/Application Support/Altitude/` (settings, voiceprint, models), `~/Library/Logs/Altitude.log` and the cache folder.
+- Module, type and target names (`AltitudeCore`, `AltitudeApp`, `altitude-tests`): renaming only makes upstream merges harder.
+
+## How it works
+1. `Voice.swift` listens. `Echo.swift` subtracts the Mac's own sound, `VoicePrint.swift` checks it's the user,
+   `Parakeet.swift` transcribes (Whisper is the backup).
+2. Asleep, `WakeWord.swift` waits for "Daedalus". "Dismissed" puts it back to sleep.
+3. `QuickCommand.swift` and `SystemCommand.swift` recognise simple requests; `SystemControls.swift` carries them out instantly,
+   without the model.
+4. Anything else goes to `Agent.swift`: screenshot + list of on-screen elements -> model -> JSON actions -> repeat. The system
+   prompt and every action live there.
+5. `Input.swift` does mouse, keys and windows; `UIElements.swift` reads elements through Accessibility; `Screen.swift` captures.
+6. `CLIModels.swift` keeps a `claude` process warm. The user runs the Claude Code CLI with Opus at low effort, by choice: don't
+   switch the model or provider unless asked.
+
+`AltitudeApp/` is the interface: `AppModel.swift` (state, sleep and wake), `Overlay.swift`, `SettingsView.swift`.
+
+When adding an instant command: parse it in `SystemCommand.swift`, run it in `SystemControls.swift`, add phrases to the unit
+tests, including similar phrases that must *not* match, and return what really happened.
+
+## Lessons already paid for (don't undo these)
+**Clicks and keys**
+- Mouse events must carry no modifier flags. Leftover shortcut keys broke clicks.
+- A click needs a short rest on the target and a held press; instant clicks get ignored (pinned tabs, Control Center).
+- In Mission Control, just click. Raising the window's owner there tries to open WindowManager and pops up an error.
+- Scrolling needs trackpad phases, because a scroll smoother (Mos) runs on this Mac.
+- Never use option+arrow: it moves windows here. Never use cmd+Q: it hit the wrong app. `{"quit":"App"}` quits by name and checks.
+- Change words with `{"select":"words"}` and typing, not by clicking small text.
+
+**Being truthful**
+- A batch stops at its first failed action, and "done" is only said after the actions succeeded.
+- Opening an app checks that it came to the front; quitting checks that it's gone.
+- Dictated text is typed exactly, never with a signature. Only lasting preferences go in memory, never one-off requests.
+
+**Seeing**
+- Screenshots are 1512 px wide: 1024 missed more small text, 1800 was slower and no better. (An old saved 1024 loads as 1512.)
+- Frozen system widgets can make Accessibility calls hang. Keep the timeouts and the cached list of menu bar owners.
+
+**Voice**
+- Judge the voice over the whole turn, on voiced audio only. Judging pieces cut commands in half.
+- Audio is matched to the Mac's own sound by host clock. Don't replace that with fixed delays.
+- Whisper models must be freed before exit, or macOS reports "quit unexpectedly" every time.
+- The wake word runs while the name is being said, with a second pass to reject ordinary words. Recheck false wake-ups after changes.
+
+**System calls**
+- Bluetooth and AppleScript calls can block on a permission prompt: they need a timeout and a clear message.
+
+## Known gaps
+- An external monitor's brightness can't be controlled.
+- Never tried live: next/previous song, what's playing, lock, display off, switching Bluetooth or Wi-Fi off, and instant commands
+  while a task is running.
+- Wake-word speed and accuracy were measured with computer voices only. Exact word selection was only tested in TextEdit.
