@@ -507,6 +507,23 @@ do {
     check(Agent.review(#"{"actions":[{"key":"cmd+banana"}]}"#, width: 1024, height: 576).problem?.contains("unknown key") == true, "unknown key names are rejected")
     check(Agent.review(#"{"actions":[{"fly":[1,2]}]}"#, width: 1024, height: 576).problem?.contains("unknown action") == true, "unknown actions are rejected")
     check(InputDriver.parseCombo("cmd++")?.0 == 24 && InputDriver.parseCombo("page down")?.0 == 121 && InputDriver.parseCombo("arrowdown")?.0 == 125, "key aliases")
+
+    // Multi-key hold parsing and validation.
+    let h1 = Agent.parseHold(["w", 1.5])
+    check(h1?.keys == ["w"] && h1?.seconds == 1.5, "parseHold single key")
+    let h2 = Agent.parseHold([["right", "up"], 0.8])
+    check(h2?.keys == ["right", "up"] && h2?.seconds == 0.8, "parseHold nested array")
+    let h3 = Agent.parseHold(["right", "up", 0.8])
+    check(h3?.keys == ["right", "up"] && h3?.seconds == 0.8, "parseHold flat array")
+    check(Agent.parseHold(["banana", 1.0]) == nil, "parseHold rejects invalid single key")
+    check(Agent.parseHold([["right", "banana"], 0.8]) == nil, "parseHold rejects invalid key in nested array")
+    check(Agent.parseHold(["right", "banana", 0.8]) == nil, "parseHold rejects invalid key in flat array")
+    check(Agent.parseHold([1.5]) == nil && Agent.parseHold([[], 0.8]) == nil && Agent.parseHold("w") == nil, "parseHold rejects missing keys")
+    check(Agent.problem(["hold": ["w", 1.5]], width: 100, height: 100) == nil, "problem accepts single-key hold")
+    check(Agent.problem(["hold": [["right", "up"], 0.8]], width: 100, height: 100) == nil, "problem accepts nested multi-key hold")
+    check(Agent.problem(["hold": ["right", "up", 0.8]], width: 100, height: 100) == nil, "problem accepts flat multi-key hold")
+    check(Agent.problem(["hold": ["banana", 1.0]], width: 100, height: 100) != nil, "problem rejects invalid hold key")
+    check(Agent.problem(["hold": [0.8]], width: 100, height: 100) != nil, "problem rejects missing hold keys")
 }
 
 // Agent loop replays: scripted model replies through the real loop (real screenshots, input in dry-run mode).

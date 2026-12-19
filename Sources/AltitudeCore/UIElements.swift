@@ -264,6 +264,35 @@ public enum UIElements {
         }
     }
 
+    /// Presses an enabled menu item under `menu` in `pid`'s menu bar (case-insensitive).
+    public static func pressMenuItem(app pid: pid_t, menu: String, items: [String]) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        guard let barObj = attr(app, kAXMenuBarAttribute) else { return false }
+        let bar = barObj as! AXUIElement
+        AXUIElementSetMessagingTimeout(bar, 0.5)
+        let wantMenu = menu.lowercased()
+        let wantItems = items.map { $0.lowercased() }
+        for top in (attr(bar, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+            AXUIElementSetMessagingTimeout(top, 0.5)
+            guard (attr(top, kAXTitleAttribute) as? String)?.lowercased() == wantMenu else { continue }
+            for sub in (attr(top, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+                AXUIElementSetMessagingTimeout(sub, 0.5)
+                guard (attr(sub, kAXRoleAttribute) as? String) == kAXMenuRole else { continue }
+                let menuItems = (attr(sub, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+                for want in wantItems {
+                    for item in menuItems {
+                        AXUIElementSetMessagingTimeout(item, 0.5)
+                        guard (attr(item, kAXEnabledAttribute) as? Bool) == true,
+                              (attr(item, kAXTitleAttribute) as? String)?.lowercased() == want else { continue }
+                        return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     /// Dev aid: role paths of elements whose text contains `text`.
     public static func find(text: String, app pid: pid_t?) -> String {
         guard let pid else { return "no app" }

@@ -161,25 +161,41 @@ public final class InputDriver: @unchecked Sendable {
         agentPoint = prev
     }
 
-    /// Holds a key (or combo) down, for games: "w" for 1.5 s.
-    public func hold(_ combo: String, seconds: Double) async {
+    /// Holds one or more keys (or combos) down simultaneously, for games: ["right", "up"] for 0.8 s.
+    public func hold(_ combos: [String], seconds: Double) async {
         if let p = agentPoint { onCursor?(p, .key) }
-        guard let (code, flags) = Self.parseCombo(combo), !dryRun else { return }
-        func send(_ down: Bool) {
-            guard let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return }
-            e.flags = flags; postKey(e)
+        let keys: [(CGKeyCode, CGEventFlags)] = combos.compactMap { combo in
+            guard let (code, rawFlags) = Self.parseCombo(combo) else { return nil }
+            var flags = rawFlags
+            if (123...126).contains(code) { flags.insert([.maskNumericPad, .maskSecondaryFn]) }
+            return (code, flags)
         }
-        send(true)
+        guard !keys.isEmpty, !dryRun else { return }
+        func send(_ code: CGKeyCode, _ flags: CGEventFlags, down: Bool, autorepeat: Bool = false) {
+            guard let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return }
+            e.flags = flags
+            if autorepeat { e.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+            postKey(e)
+        }
+        var down: [(CGKeyCode, CGEventFlags)] = []
+        defer {
+            for (code, flags) in down.reversed() { send(code, flags, down: false) }
+        }
+        for (code, flags) in keys {
+            send(code, flags, down: true)
+            down.append((code, flags))
+        }
         // Games read key state; resend repeats like a real held key.
         let end = Date().addingTimeInterval(seconds)
         while Date() < end, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 50_000_000)
-            if let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) {
-                e.flags = flags; e.setIntegerValueField(.keyboardEventAutorepeat, value: 1); postKey(e)
-            }
+            if Date() >= end || Task.isCancelled { break }
+            for (code, flags) in keys { send(code, flags, down: true, autorepeat: true) }
         }
-        send(false)
     }
+
+    /// Holds a key (or combo) down, for games: "w" for 1.5 s.
+    public func hold(_ combo: String, seconds: Double) async { await hold([combo], seconds: seconds) }
 
     /// The app keystrokes are for. They're posted to it directly: Daedalus's overlay can stay the key window (so you
     /// can type to it) while another app is in front, and system-wide keys would land in the overlay's field.

@@ -264,7 +264,7 @@ public final class Agent: @unchecked Sendable {
         {"press":n} clicks UI element n from the list given each turn (buttons, links, fields, tabs, menu bar icons by app name): exact, so prefer it whenever your target is listed; use x,y clicks for anything not listed.
         {"click":[x,y]} {"double":[x,y]} {"right":[x,y]} {"move":[x,y]} {"drag":[x1,y1,x2,y2]} {"scroll":[x,y,dy]} (at a point over the content; dy<0 scrolls down; -10 is about half a screen, -20 a full screen; to jump to the top or bottom use cmd+up / cmd+down)
         {"quit":"App name"} quits exactly that app and checks it's gone, wherever its window is (never use cmd+q; several in one reply are fine; for Finder it closes the windows). {"select":"exact words"} selects those words in the text field you're typing in (["words",2] for the 2nd match); then {"type":"new words"} replaces them.
-        {"type":"text"} {"key":"cmd+s"} {"hold":["w",1.5]} (hold keys for games, max 5 s) {"open":"App name or https URL"} {"wait":0.5}
+        {"type":"text"} {"key":"cmd+s"} {"hold":["w",1.5]} or {"hold":[["right","up"],0.8]} (hold one or more keys together for games, max 5 s) {"open":"App name or https URL"} {"wait":0.5}
         {"path":[x1,y1,x2,y2,x3,y3,...]} (one mouse-down drag through all points: freehand drawing, curves)
         {"window":["App name",x,y,w,h]} (move/resize that app's front window, in screenshot pixels: halves, quarters, exact splits) {"window":["App name","monitor"]} or {"window":["App name",2]} (move that app's window to another screen; never drag windows between screens)
         {"zoom":[x,y,w,h]} (make it your last action; the next screenshot shows just that area, sharper: use it when text or icons are too small to read, like menu bar icons, before clicking them)
@@ -287,7 +287,7 @@ public final class Agent: @unchecked Sendable {
         {"confirm":"question"} BEFORE sending a message or email, paying, or permanently deleting. {"remember":"fact about the user's preferences"} (only a lasting preference they state as one, never how to do a single request)
         {"handoff":"what the person should do"} when the next step needs them: signing in, typing a password, a code sent to their phone, a human-verification check, or anything you tried twice without success. You continue after they press Continue.
         How to work:
-        Browsers: for a new tab use cmd+t (or {"open":"https://..."}, which types it into a new tab), cmd+l to edit the address, cmd+w to close a tab, cmd+[ / cmd+] for back/forward. Tabs may be hidden (a collapsed sidebar or compact mode): switch with ctrl+tab or cmd+1...9 instead of looking for them, and never click the app's Dock icon or open the browser again to get a new tab. To use a window that is behind another, just click it (Daedalus brings it forward first); don't use "window" on an app just to focus it. To switch to another app, use {"open":"App name"} (it brings that app forward); don't use cmd+tab, which picks whichever app was used last and often the wrong one with two screens. A small floating browser window over the main one (a link preview) hides new tabs, which open behind it: close it first (Escape or its close button). If a new tab still isn't visible, don't open another one.
+        Browsers: for a new tab use cmd+t (or {"open":"https://..."}, which types it into a new tab), cmd+l to edit the address, cmd+w to close a tab, cmd+[ / cmd+] for back/forward. Tabs may be hidden (a collapsed sidebar or compact mode): switch with ctrl+tab or cmd+1...9 instead of looking for them, and never click the app's Dock icon or open the browser again to get a new tab. To use a window that is behind another, just click it (Daedalus brings it forward first); don't use "window" on an app just to focus it. To switch to another app, use {"open":"App name"} (it brings that app forward); don't use cmd+tab, which picks whichever app was used last and often the wrong one with two screens. A small floating browser window over the main one (a link preview) hides new tabs, which open behind it: close it first (Escape or its close button). If a new tab still isn't visible, don't open another one. If cmd+w ever fails on a game canvas or embedded player, click outside the canvas (e.g. the sidebar or address bar) or click the tab's close button.
         Messages are the user's own words: type exactly what they dictated, as them. Never add "written by Daedalus", "sent by Daedalus", a signature or any note about yourself, even if earlier messages had one, unless this request asks for it.
         Your work vs. the user's: when asked to make something new (a note, document, event, list, folder), create a new one first (cmd+n or the app's New button) and confirm it's empty before typing; never type into, rename or rearrange the user's existing notes, documents or files unless asked.
         Closing and deleting: close or delete ONLY what the user named, nothing else; if unsure which one they mean, ask. Close tabs, windows, emails or notes ONE per step (click it or press its element, then cmd+w or delete), then look again: everything shifts after each close, so old positions now point at something else. To remove part of a text, never drag to select: click at its start, extend with shift+down / shift+end, check the highlighted selection on the next screenshot, then press backspace. If you closed or deleted the wrong thing, say so right away and undo it (cmd+z; cmd+shift+t reopens a closed tab).
@@ -630,7 +630,7 @@ public final class Agent: @unchecked Sendable {
         case "path": return n.count >= 4 && n.count % 2 == 0 ? points(n.count) : "path needs pairs of x,y numbers"
         case "type": return v is String || v is NSNumber ? nil : "type needs a string"
         case "key": return (v as? String).flatMap(InputDriver.parseCombo) != nil ? nil : "unknown key \"\(v)\" (use names like return, tab, esc, left, cmd+s)"
-        case "hold": return ((v as? [Any])?.first as? String).flatMap(InputDriver.parseCombo) != nil ? nil : "hold needs [\"key\", seconds]"
+        case "hold": return Self.parseHold(v) != nil ? nil : "hold needs [\"key\", seconds] or [[\"key1\",\"key2\"], seconds]"
         case "open": return ((v as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty ? "open needs an app name or URL" : nil
         case "wait": return nums([v]).isEmpty ? "wait needs seconds" : nil
         case "window":
@@ -673,6 +673,38 @@ public final class Agent: @unchecked Sendable {
     static func compactJSON(_ o: [String: Any], fallback: String) -> String {
         guard !o.isEmpty, let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return fallback }
         return String(decoding: d, as: UTF8.self)
+    }
+
+    public static func parseHold(_ v: Any) -> (keys: [String], seconds: Double)? {
+        guard let arr = v as? [Any], !arr.isEmpty else { return nil }
+        func asSeconds(_ x: Any) -> Double? {
+            if x is Bool { return nil }
+            if let n = x as? NSNumber { return n.doubleValue.isFinite ? n.doubleValue : nil }
+            if let s = x as? String, InputDriver.parseCombo(s) == nil,
+               let d = Double(s.trimmingCharacters(in: .whitespaces)), d.isFinite { return d }
+            return nil
+        }
+        if let nested = arr.first as? [Any] {
+            guard arr.count <= 2 else { return nil }
+            let keys = nested.compactMap { $0 as? String }
+            guard keys.count == nested.count, !keys.isEmpty,
+                  keys.allSatisfy({ InputDriver.parseCombo($0) != nil }) else { return nil }
+            if arr.count == 2 {
+                guard let secs = asSeconds(arr[1]) else { return nil }
+                return (keys, secs)
+            }
+            return (keys, 0.5)
+        }
+        var keySource = arr
+        var secs = 0.5
+        if arr.count >= 2, let last = arr.last, let parsedSecs = asSeconds(last) {
+            secs = parsedSecs
+            keySource = Array(arr.dropLast())
+        }
+        let keys = keySource.compactMap { $0 as? String }
+        guard keys.count == keySource.count, !keys.isEmpty,
+              keys.allSatisfy({ InputDriver.parseCombo($0) != nil }) else { return nil }
+        return (keys, secs)
     }
 
     /// Numbers from [x,y], ["10","20"], {"x":10,"y":20} or "10,20": models write coordinates every way.
@@ -729,10 +761,23 @@ public final class Agent: @unchecked Sendable {
             describe("select \(want.prefix(40))")
             return await UIElements.select(want, occurrence: which, in: pid)
         }
-        else if let k = a["key"] as? String { describe(k); if k.lowercased().contains("tab") && k.lowercased().contains("cmd") { input.clickPid = nil }; input.keyTarget = await input.agentKeyTarget(); await input.key(k) }
-        else if let v = a["hold"] as? [Any], let k = v.first as? String {
+        else if let k = a["key"] as? String {
+            describe(k)
+            if k.lowercased().contains("tab") && k.lowercased().contains("cmd") { input.clickPid = nil }
+            let pid = await input.agentKeyTarget()
+            input.keyTarget = pid
+            if k.lowercased() == "cmd+w", let pid,
+               InputDriver.browserInFront(for: URL(string: "https://example.com")!),
+               UIElements.pressMenuItem(app: pid, menu: "File", items: ["Close Tab"]) {
+                return nil
+            }
+            await input.key(k)
+        }
+        else if let v = a["hold"], let (keys, rawSecs) = Self.parseHold(v) {
             input.keyTarget = await input.agentKeyTarget()
-            let secs = min(5, max(0.05, nums(Array(v.dropFirst())).first ?? 0.5)); describe("hold \(k)"); await input.hold(k, seconds: secs)
+            let secs = min(5, max(0.05, rawSecs))
+            describe("hold \(keys.joined(separator: "+"))")
+            await input.hold(keys, seconds: secs)
         }
         else if let v = a["path"] {
             let n = nums(v); guard n.count >= 4 else { return "bad arguments" }; describe("draw")
@@ -925,7 +970,12 @@ public final class Agent: @unchecked Sendable {
             if browserOnly, !InputDriver.browserInFront(for: URL(string: "https://example.com")!) { return nil }
             guard InputDriver.appInFront() != nil else { return nil }
             emit(.action(combo))
-            input.keyTarget = await input.agentKeyTarget()
+            let pid = await input.agentKeyTarget()
+            input.keyTarget = pid
+            if browserOnly && combo == "cmd+w", let pid,
+               UIElements.pressMenuItem(app: pid, menu: "File", items: ["Close Tab"]) {
+                return done
+            }
             await input.key(combo)
             return done
         }
